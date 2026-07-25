@@ -4,7 +4,7 @@
 #include <sourcemod>
 #include <sdktools>
 
-#define PLUGIN_VERSION "0.19.0"
+#define PLUGIN_VERSION "0.24.0"
 #define SIZE_STEP 10.0
 #define CACHE_MATCH_MAX_DIST 150.0
 
@@ -34,14 +34,25 @@ enum struct PrereqCacheEntry
 // func_door_rotating is open" -- so TS_AT_BOTTOM (1) is closed for this classname specifically.
 #define TS_AT_BOTTOM 1
 
-static const char g_DestroyEntityClassnames[][] = { "func_breakable" };
-static const char g_UseEntityClassnames[][] = { "func_button", "func_door", "func_door_rotating", "prop_door_rotating", "prop_dynamic", "trigger_multiple" };
+static const char g_DestroyEntityClassnames[][] = { "func_breakable", "prop_physics" };
+static const char g_UseEntityClassnames[][] = { "func_button", "func_door", "func_door_rotating", "prop_door_rotating", "prop_doorseal", "prop_dynamic", "trigger_multiple" };
+
+// Confirmed via docs/navmesh/NAVMESH_ELEVATORS.md. func_elevator is recognized by NavBot but not
+// implemented, so intentionally excluded here.
+static const char g_ElevatorClassnames[][] = { "func_door", "func_movelinear", "func_tracktrain" };
+
+// Elevator selection is NOT a toggle like prereq mark -- sm_nav_elevator_select_nearest and
+// sm_nav_elevator_clear_selection are two separate one-way commands. Same "no getters" caveat
+// as prerequisites applies: this is our own best-guess tracking, not read from the engine.
+bool g_ElevatorSelected = false;
+int g_PendingElevatorEntity = -1;
+char g_PendingButtonKind[8];
 
 public Plugin myinfo =
 {
-	name = "ZPS Nav Prerequisite Menu",
+	name = "NavBot Mesh Editor Menu",
 	author = "Claude.ai guided by DNA.styx",
-	description = "Menu-driven nav mesh prerequisite editing (create/mark/delete/size/origin)",
+	description = "Menu-driven nav mesh editing: prerequisites (create/mark/delete/size/origin/team/task/toggle), elevators (planned)",
 	version = PLUGIN_VERSION,
 	url = ""
 };
@@ -49,6 +60,7 @@ public Plugin myinfo =
 ConVar g_hCvarSvCheats;
 ConVar g_hCvarNavEdit;
 ConVar g_hCvarPrereqEdit;
+ConVar g_hCvarElevatorEdit;
 
 // CNavPrerequisite has no getters (origin/bounds/selection). These are tracked assumptions only.
 bool g_bMarked = false;
@@ -80,11 +92,12 @@ int g_ActiveCacheIndex = -1;
 
 public void OnPluginStart()
 {
-	RegAdminCmd("sm_zps_navprereq_menu", Cmd_OpenMenu, ADMFLAG_ROOT, "Opens the nav prerequisite editing menu.");
+	RegAdminCmd("sm_navbot_mesh_editor", Cmd_OpenMenu, ADMFLAG_ROOT, "Opens the NavBot mesh editor menu.");
 
 	g_hCvarSvCheats = FindConVar("sv_cheats");
 	g_hCvarNavEdit = FindConVar("sm_nav_edit");
 	g_hCvarPrereqEdit = FindConVar("sm_nav_prerequisite_edit");
+	g_hCvarElevatorEdit = FindConVar("sm_nav_elevator_edit");
 
 	g_PrereqCache = new ArrayList(sizeof(PrereqCacheEntry));
 }
@@ -97,8 +110,702 @@ public Action Cmd_OpenMenu(int client, int args)
 		return Plugin_Handled;
 	}
 
-	ShowMainMenu(client);
+	ShowTopMenu(client);
 	return Plugin_Handled;
+}
+
+void ShowTopMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_Top);
+	menu.SetTitle("NavBot Mesh Editor");
+	menu.AddItem("setup", "Server Setup");
+	menu.AddItem("prereq", "Prerequisite");
+	menu.AddItem("elevator", "Elevators");
+	menu.ExitButton = true;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_Top(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "setup"))
+		{
+			ShowSetupMenu(client);
+		}
+		else if (StrEqual(info, "prereq"))
+		{
+			ShowPrereqMenu(client);
+		}
+		else if (StrEqual(info, "elevator"))
+		{
+			ShowElevatorMenu(client);
+		}
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorMenu(int client)
+{
+	if (g_hCvarElevatorEdit == null) { g_hCvarElevatorEdit = FindConVar("sm_nav_elevator_edit"); }
+
+	Menu menu = new Menu(MenuHandler_Elevator);
+	menu.SetTitle("Elevators%s", g_ElevatorSelected ? " [SELECTED]" : "");
+
+	char editLabel[32];
+	Format(editLabel, sizeof(editLabel), "Elevator Edit: %s", (g_hCvarElevatorEdit != null && g_hCvarElevatorEdit.BoolValue) ? "ON" : "OFF");
+	menu.AddItem("elevedit", editLabel);
+
+	menu.AddItem("create", "Create", g_ElevatorSelected ? ITEMDRAW_DISABLED : ITEMDRAW_DEFAULT);
+	menu.AddItem("selectnearest", "Select Nearest");
+	menu.AddItem("clearselect", "Clear Selection", g_ElevatorSelected ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.AddItem("settings", "Edit", g_ElevatorSelected ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.AddItem("floors", "Floors", g_ElevatorSelected ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_Elevator(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "elevedit"))
+		{
+			if (g_hCvarElevatorEdit != null) { g_hCvarElevatorEdit.SetBool(!g_hCvarElevatorEdit.BoolValue); }
+			ShowElevatorMenu(client);
+		}
+		else if (StrEqual(info, "create"))
+		{
+			ShowElevatorCreateTraceMenu(client);
+		}
+		else if (StrEqual(info, "selectnearest"))
+		{
+			ServerCommand("sm_nav_elevator_select_nearest");
+			g_ElevatorSelected = true;
+			ReplyToCommand(client, "Selected nearest elevator (assumed -- confirm against NavBot's own on-screen text).");
+			ShowElevatorMenu(client);
+		}
+		else if (StrEqual(info, "clearselect"))
+		{
+			ServerCommand("sm_nav_elevator_clear_selection");
+			g_ElevatorSelected = false;
+			ReplyToCommand(client, "Selection cleared.");
+			ShowElevatorMenu(client);
+		}
+		else if (StrEqual(info, "settings"))
+		{
+			ShowElevatorSettingsMenu(client);
+		}
+		else if (StrEqual(info, "floors"))
+		{
+			ShowElevatorFloorsMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowTopMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorCreateTraceMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorCreateTrace);
+	menu.SetTitle("Create Elevator -- aim at func_door/func_movelinear/func_tracktrain then press Select. Do this at the elevator's map spawn position.");
+	menu.AddItem("select", "Select");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorCreateTrace(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		float eyePos[3], eyeAng[3];
+		GetClientEyePosition(client, eyePos);
+		GetClientEyeAngles(client, eyeAng);
+
+		TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_EntityOnly, client);
+
+		int hitEntity = -1;
+
+		if (TR_DidHit())
+		{
+			hitEntity = TR_GetEntityIndex();
+		}
+
+		if (hitEntity <= 0)
+		{
+			ReplyToCommand(client, "No entity found under your crosshair.");
+			ShowElevatorCreateTraceMenu(client);
+			return 0;
+		}
+
+		char classname[64];
+		GetEntityClassname(hitEntity, classname, sizeof(classname));
+
+		bool allowed = false;
+
+		for (int i = 0; i < sizeof(g_ElevatorClassnames); i++)
+		{
+			if (StrEqual(classname, g_ElevatorClassnames[i], false)) { allowed = true; break; }
+		}
+
+		if (!allowed)
+		{
+			ReplyToCommand(client, "\"%s\" is not a supported elevator classname (func_door / func_movelinear / func_tracktrain).", classname);
+			ShowElevatorCreateTraceMenu(client);
+			return 0;
+		}
+
+		g_PendingElevatorEntity = hitEntity;
+		ShowElevatorCreateConfirmMenu(client, hitEntity, classname);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorCreateConfirmMenu(int client, int entity, const char[] classname)
+{
+	char name[64];
+	GetEntPropString(entity, Prop_Data, "m_iName", name, sizeof(name));
+
+	if (name[0] == '\0') { strcopy(name, sizeof(name), "<no targetname>"); }
+
+	Menu menu = new Menu(MenuHandler_ElevatorCreateConfirm);
+	menu.SetTitle("%s (%s) #%d -- create elevator for this entity?", name, classname, entity);
+	menu.AddItem("yes", "Yes");
+	menu.AddItem("no", "No");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorCreateConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes") && g_PendingElevatorEntity > 0)
+		{
+			ServerCommand("sm_nav_elevator_create %d", g_PendingElevatorEntity);
+			ReplyToCommand(client, "Elevator created for entity #%d. Use Select Nearest to configure it.", g_PendingElevatorEntity);
+		}
+		else
+		{
+			ReplyToCommand(client, "Cancelled.");
+		}
+
+		g_PendingElevatorEntity = -1;
+		ShowElevatorMenu(client);
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorFloorsMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorFloors);
+	menu.SetTitle("Floors -- aim at the nav area (inside the elevator) first");
+	menu.AddItem("add", "Add Floor Here");
+	menu.AddItem("delete", "Delete Floor Here");
+	menu.AddItem("deleteall", "Delete All Floors");
+	menu.AddItem("configure", "Configure Floor Here");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorFloors(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "add"))
+		{
+			ServerCommand("sm_nav_mark");
+			ServerCommand("sm_nav_elevator_add_floor");
+			ReplyToCommand(client, "Marked the nav area under your crosshair and added it as a floor.");
+			ShowElevatorFloorsMenu(client);
+		}
+		else if (StrEqual(info, "delete"))
+		{
+			ServerCommand("sm_nav_mark");
+			ServerCommand("sm_nav_elevator_delete_marked_floor");
+			ReplyToCommand(client, "Marked the nav area under your crosshair and deleted it as a floor (if it was one).");
+			ShowElevatorFloorsMenu(client);
+		}
+		else if (StrEqual(info, "deleteall"))
+		{
+			ShowElevatorDeleteAllFloorsConfirm(client);
+		}
+		else if (StrEqual(info, "configure"))
+		{
+			ServerCommand("sm_nav_mark");
+			ReplyToCommand(client, "Marked the nav area under your crosshair as the floor to configure.");
+			ShowElevatorFloorConfigMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorDeleteAllFloorsConfirm(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorDeleteAllFloorsConfirm);
+	menu.SetTitle("Delete ALL floors on this elevator? This cannot be undone.");
+	menu.AddItem("yes", "Yes, delete all");
+	menu.AddItem("no", "No, go back");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorDeleteAllFloorsConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes"))
+		{
+			ServerCommand("sm_nav_elevator_delete_all_floors");
+			ReplyToCommand(client, "All floors deleted.");
+		}
+		else
+		{
+			ReplyToCommand(client, "Cancelled.");
+		}
+
+		ShowElevatorFloorsMenu(client);
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorFloorConfigMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorFloorConfig);
+	menu.SetTitle("Configure Floor (last marked)");
+	menu.AddItem("callbutton", "Set Call Button");
+	menu.AddItem("usebutton", "Set Use Button");
+	menu.AddItem("shootable", "Toggle Shootable/Useable Button");
+	menu.AddItem("waitpos", "Set Wait Position (here)");
+	menu.AddItem("floorpos", "Set Floor Position (here) -- func_tracktrain only");
+	menu.AddItem("togglestate", "Set Toggle State -- func_door/func_movelinear only");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorFloorConfig(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "callbutton"))
+		{
+			ShowElevatorButtonTraceMenu(client, "call");
+		}
+		else if (StrEqual(info, "usebutton"))
+		{
+			ShowElevatorButtonTraceMenu(client, "use");
+		}
+		else if (StrEqual(info, "shootable"))
+		{
+			ServerCommand("sm_nav_elevator_toggle_floor_shootable_button");
+			ReplyToCommand(client, "Toggled shootable/useable for this floor's button. Check on-screen text for current state.");
+			ShowElevatorFloorConfigMenu(client);
+		}
+		else if (StrEqual(info, "waitpos"))
+		{
+			ServerCommand("sm_nav_elevator_set_floor_wait_position");
+			ReplyToCommand(client, "Wait position set to your current position.");
+			ShowElevatorFloorConfigMenu(client);
+		}
+		else if (StrEqual(info, "floorpos"))
+		{
+			ServerCommand("sm_nav_elevator_set_floor_position");
+			ReplyToCommand(client, "Floor detection position set to your current position.");
+			ShowElevatorFloorConfigMenu(client);
+		}
+		else if (StrEqual(info, "togglestate"))
+		{
+			ShowElevatorToggleStateMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorFloorsMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorButtonTraceMenu(int client, const char[] buttonKind)
+{
+	strcopy(g_PendingButtonKind, sizeof(g_PendingButtonKind), buttonKind);
+
+	Menu menu = new Menu(MenuHandler_ElevatorButtonTrace);
+	menu.SetTitle("Set %s Button -- aim at the button then press Select", buttonKind);
+	menu.AddItem("select", "Select");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorButtonTrace(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		float eyePos[3], eyeAng[3];
+		GetClientEyePosition(client, eyePos);
+		GetClientEyeAngles(client, eyeAng);
+
+		TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_EntityOnly, client);
+
+		int hitEntity = -1;
+
+		if (TR_DidHit())
+		{
+			hitEntity = TR_GetEntityIndex();
+		}
+
+		if (hitEntity <= 0)
+		{
+			ReplyToCommand(client, "No entity found under your crosshair.");
+			ShowElevatorButtonTraceMenu(client, g_PendingButtonKind);
+			return 0;
+		}
+
+		ShowElevatorButtonConfirmMenu(client, hitEntity);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorFloorConfigMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorButtonConfirmMenu(int client, int entity)
+{
+	char classname[64];
+	GetEntityClassname(entity, classname, sizeof(classname));
+
+	char name[64];
+	GetEntPropString(entity, Prop_Data, "m_iName", name, sizeof(name));
+
+	if (name[0] == '\0') { strcopy(name, sizeof(name), "<no targetname>"); }
+
+	g_PendingElevatorEntity = entity;
+
+	Menu menu = new Menu(MenuHandler_ElevatorButtonConfirm);
+	menu.SetTitle("%s (%s) #%d -- use as %s button?", name, classname, entity, g_PendingButtonKind);
+	menu.AddItem("yes", "Yes");
+	menu.AddItem("no", "No");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorButtonConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes") && g_PendingElevatorEntity > 0)
+		{
+			if (StrEqual(g_PendingButtonKind, "call"))
+			{
+				ServerCommand("sm_nav_elevator_set_floor_call_button %d", g_PendingElevatorEntity);
+			}
+			else
+			{
+				ServerCommand("sm_nav_elevator_set_floor_use_button %d", g_PendingElevatorEntity);
+			}
+
+			ReplyToCommand(client, "%s button set to entity #%d.", g_PendingButtonKind, g_PendingElevatorEntity);
+		}
+		else
+		{
+			ReplyToCommand(client, "Cancelled.");
+		}
+
+		g_PendingElevatorEntity = -1;
+		ShowElevatorFloorConfigMenu(client);
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorToggleStateMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorToggleState);
+	menu.SetTitle("Set Floor Toggle State (func_door/func_movelinear only)");
+	menu.AddItem("0", "State 0");
+	menu.AddItem("1", "State 1");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorToggleState(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		ServerCommand("sm_nav_elevator_set_floor_toggle_state %s", info);
+		ReplyToCommand(client, "Floor toggle state set to %s. Check for \"Elevator is here!\" text to confirm it matches.", info);
+		ShowElevatorFloorConfigMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorFloorConfigMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorSettingsMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorSettings);
+	menu.SetTitle("Elevator Settings");
+	menu.AddItem("updatepos", "Update Position");
+	menu.AddItem("team", "Set Team");
+	menu.AddItem("toggletype", "Toggle Type (Manual/Automatic)");
+	menu.AddItem("floordist", "Set Floor Detection Distance");
+	menu.AddItem("delete", "Delete");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorSettings(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "delete"))
+		{
+			ShowElevatorDeleteConfirm(client);
+		}
+		else if (StrEqual(info, "updatepos"))
+		{
+			ServerCommand("sm_nav_elevator_update_position");
+			ReplyToCommand(client, "Elevator position updated to your current position.");
+			ShowElevatorSettingsMenu(client);
+		}
+		else if (StrEqual(info, "team"))
+		{
+			ShowElevatorTeamMenu(client);
+		}
+		else if (StrEqual(info, "toggletype"))
+		{
+			ServerCommand("sm_nav_elevator_toggle_type");
+			ReplyToCommand(client, "Toggled. Type values: 0=Undefined(ERROR) 1=Auto Trigger 2=func_door 3=func_movelinear 4=func_tracktrain 5=func_elevator. Check on-screen text for the current value.");
+			ShowElevatorSettingsMenu(client);
+		}
+		else if (StrEqual(info, "floordist"))
+		{
+			ShowElevatorFloorDistMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorDeleteConfirm(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorDeleteConfirm);
+	menu.SetTitle("Delete this elevator? This cannot be undone.");
+	menu.AddItem("yes", "Yes, delete it");
+	menu.AddItem("no", "No, go back");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorDeleteConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes"))
+		{
+			ServerCommand("sm_nav_elevator_delete");
+			g_ElevatorSelected = false;
+			ReplyToCommand(client, "Deleted.");
+			ShowElevatorMenu(client);
+		}
+		else
+		{
+			ShowElevatorSettingsMenu(client);
+		}
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorTeamMenu(int client)
+{
+	char folder[32];
+	GetGameFolderName(folder, sizeof(folder));
+
+	if (!StrEqual(folder, "zps", false))
+	{
+		ReplyToCommand(client, "Team menu not configured for game folder \"%s\" (only ZPS supported so far).", folder);
+		return;
+	}
+
+	Menu menu = new Menu(MenuHandler_ElevatorTeam);
+	menu.SetTitle("Set Elevator Team");
+	menu.AddItem("2", "Survivors (#2)");
+	menu.AddItem("3", "Zombies (#3)");
+	menu.AddItem("-2", "Any (#-2)");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorTeam(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		ServerCommand("sm_nav_elevator_set_team %s", info);
+		ReplyToCommand(client, "Elevator team set.");
+		ShowElevatorSettingsMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorSettingsMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowElevatorFloorDistMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ElevatorFloorDist);
+	menu.SetTitle("Floor Detection Distance (default 48)");
+	menu.AddItem("48", "Reset to Default (48)");
+	menu.AddItem("24", "Set 24");
+	menu.AddItem("96", "Set 96");
+	menu.AddItem("128", "Set 128");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ElevatorFloorDist(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		ServerCommand("sm_nav_elevator_set_floor_detection_distance %s", info);
+		ReplyToCommand(client, "Floor detection distance set to %s.", info);
+		ShowElevatorSettingsMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowElevatorSettingsMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
 }
 
 int FindNearestCacheEntry(const float pos[3], float maxDist)
@@ -143,7 +850,7 @@ void SyncActiveCacheEntry()
 	g_PrereqCache.SetArray(g_ActiveCacheIndex, entry);
 }
 
-void ShowMainMenu(int client)
+void ShowPrereqMenu(int client)
 {
 	if (g_hCvarSvCheats == null) { g_hCvarSvCheats = FindConVar("sv_cheats"); }
 	if (g_hCvarNavEdit == null) { g_hCvarNavEdit = FindConVar("sm_nav_edit"); }
@@ -151,28 +858,33 @@ void ShowMainMenu(int client)
 
 	bool editingEnabled = (g_hCvarNavEdit != null && g_hCvarNavEdit.BoolValue && g_hCvarPrereqEdit != null && g_hCvarPrereqEdit.BoolValue);
 
-	Menu menu = new Menu(MenuHandler_Main);
+	Menu menu = new Menu(MenuHandler_Prereq);
 	menu.SetTitle("Nav Prerequisite%s%s", g_bMarked ? " [MARKED]" : "", editingEnabled ? "" : " [EDITING OFF]");
 
-	menu.AddItem("setup", "Server Setup");
+	char prereqLabel[32];
+	Format(prereqLabel, sizeof(prereqLabel), "Prereq Edit: %s", (g_hCvarPrereqEdit != null && g_hCvarPrereqEdit.BoolValue) ? "ON" : "OFF");
+	menu.AddItem("prereqedit", prereqLabel);
+
 	menu.AddItem("create", "Create", (!editingEnabled || g_bMarked) ? ITEMDRAW_DISABLED : ITEMDRAW_DEFAULT);
 	menu.AddItem("mark", g_bMarked ? "Unmark" : "Mark Nearest", editingEnabled ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.AddItem("edit", "Edit", g_bMarked ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 
-	menu.ExitButton = true;
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
 
-public int MenuHandler_Main(Menu menu, MenuAction action, int client, int position)
+public int MenuHandler_Prereq(Menu menu, MenuAction action, int client, int position)
 {
 	if (action == MenuAction_Select)
 	{
 		char info[16];
 		menu.GetItem(position, info, sizeof(info));
 
-		if (StrEqual(info, "setup"))
+		if (StrEqual(info, "prereqedit"))
 		{
-			ShowSetupMenu(client);
+			if (g_hCvarPrereqEdit != null) { g_hCvarPrereqEdit.SetBool(!g_hCvarPrereqEdit.BoolValue); }
+			ShowPrereqMenu(client);
 		}
 		else if (StrEqual(info, "create"))
 		{
@@ -200,7 +912,7 @@ public int MenuHandler_Main(Menu menu, MenuAction action, int client, int positi
 			g_ActiveCacheIndex = g_PrereqCache.PushArray(entry);
 
 			ReplyToCommand(client, "Created prerequisite at your position.");
-			ShowMainMenu(client);
+			ShowPrereqMenu(client);
 		}
 		else if (StrEqual(info, "mark"))
 		{
@@ -249,12 +961,16 @@ public int MenuHandler_Main(Menu menu, MenuAction action, int client, int positi
 				ReplyToCommand(client, "Unmarked.");
 			}
 
-			ShowMainMenu(client);
+			ShowPrereqMenu(client);
 		}
 		else if (StrEqual(info, "edit"))
 		{
 			ShowEditMenu(client);
 		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowTopMenu(client); }
 	}
 	else if (action == MenuAction_End)
 	{
@@ -273,14 +989,12 @@ void ShowSetupMenu(int client)
 	Menu menu = new Menu(MenuHandler_Setup);
 	menu.SetTitle("Server Setup");
 
-	char cheatsLabel[32], navLabel[32], prereqLabel[32];
+	char cheatsLabel[32], navLabel[32];
 	Format(cheatsLabel, sizeof(cheatsLabel), "Cheats: %s", (g_hCvarSvCheats != null && g_hCvarSvCheats.BoolValue) ? "ON" : "OFF");
 	Format(navLabel, sizeof(navLabel), "Nav Edit: %s", (g_hCvarNavEdit != null && g_hCvarNavEdit.BoolValue) ? "ON" : "OFF");
-	Format(prereqLabel, sizeof(prereqLabel), "Prereq Edit: %s", (g_hCvarPrereqEdit != null && g_hCvarPrereqEdit.BoolValue) ? "ON" : "OFF");
 
 	menu.AddItem("cheats", cheatsLabel);
 	menu.AddItem("navedit", navLabel);
-	menu.AddItem("prereqedit", prereqLabel);
 
 	char markLabel[48];
 	Format(markLabel, sizeof(markLabel), "Force Mark State: currently %s", g_bMarked ? "MARKED" : "UNMARKED");
@@ -308,11 +1022,6 @@ public int MenuHandler_Setup(Menu menu, MenuAction action, int client, int posit
 			if (g_hCvarNavEdit != null) { g_hCvarNavEdit.SetBool(!g_hCvarNavEdit.BoolValue); }
 			ShowSetupMenu(client);
 		}
-		else if (StrEqual(info, "prereqedit"))
-		{
-			if (g_hCvarPrereqEdit != null) { g_hCvarPrereqEdit.SetBool(!g_hCvarPrereqEdit.BoolValue); }
-			ShowSetupMenu(client);
-		}
 		else if (StrEqual(info, "forcemark"))
 		{
 			g_bMarked = !g_bMarked;
@@ -323,7 +1032,7 @@ public int MenuHandler_Setup(Menu menu, MenuAction action, int client, int posit
 	}
 	else if (action == MenuAction_Cancel)
 	{
-		if (position == MenuCancel_ExitBack) { ShowMainMenu(client); }
+		if (position == MenuCancel_ExitBack) { ShowTopMenu(client); }
 	}
 	else if (action == MenuAction_End)
 	{
@@ -351,8 +1060,8 @@ void ShowEditMenu(int client)
 		menu.AddItem("notoggle", "Toggle Not Required", ITEMDRAW_DISABLED);
 	}
 
-	menu.AddItem("delete", "Delete");
 	menu.AddItem("toggle", "Toggle Condition");
+	menu.AddItem("delete", "Delete");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
@@ -400,7 +1109,7 @@ public int MenuHandler_Edit(Menu menu, MenuAction action, int client, int positi
 	}
 	else if (action == MenuAction_Cancel)
 	{
-		if (position == MenuCancel_ExitBack) { ShowMainMenu(client); }
+		if (position == MenuCancel_ExitBack) { ShowPrereqMenu(client); }
 	}
 	else if (action == MenuAction_End)
 	{
@@ -439,7 +1148,7 @@ public int MenuHandler_DeleteConfirm(Menu menu, MenuAction action, int client, i
 
 			g_ActiveCacheIndex = -1;
 			ReplyToCommand(client, "Deleted.");
-			ShowMainMenu(client);
+			ShowPrereqMenu(client);
 		}
 		else
 		{
