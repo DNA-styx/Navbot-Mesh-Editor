@@ -3,8 +3,10 @@
 
 #include <sourcemod>
 #include <sdktools>
+#include <adminmenu>
+#include <navbot>
 
-#define PLUGIN_VERSION "0.24.0"
+#define PLUGIN_VERSION "0.29.0"
 #define SIZE_STEP 10.0
 #define CACHE_MATCH_MAX_DIST 150.0
 
@@ -34,7 +36,6 @@ enum struct PrereqCacheEntry
 // func_door_rotating is open" -- so TS_AT_BOTTOM (1) is closed for this classname specifically.
 #define TS_AT_BOTTOM 1
 
-static const char g_DestroyEntityClassnames[][] = { "func_breakable", "prop_physics" };
 static const char g_UseEntityClassnames[][] = { "func_button", "func_door", "func_door_rotating", "prop_door_rotating", "prop_doorseal", "prop_dynamic", "trigger_multiple" };
 
 // Confirmed via docs/navmesh/NAVMESH_ELEVATORS.md. func_elevator is recognized by NavBot but not
@@ -47,6 +48,17 @@ static const char g_ElevatorClassnames[][] = { "func_door", "func_movelinear", "
 bool g_ElevatorSelected = false;
 int g_PendingElevatorEntity = -1;
 char g_PendingButtonKind[8];
+
+// Blocker (Nav Volume) tracking. Same "no getters" caveat as everything else here.
+// Confirmed real default bounds are (0,0,0)-(0,0,0), unlike prereq's 32/32/72 default.
+bool g_BlockerSelected = false;
+float g_BlockerHalfX = 0.0;
+float g_BlockerHalfY = 0.0;
+float g_BlockerHeightZ = 0.0;
+int g_PendingBlockerToggleType = -1;
+char g_PendingBlockerToggleLabel[32];
+int g_PendingBlockerToggleEntity = -1;
+char g_PendingBlockerToggleValue[8];
 
 public Plugin myinfo =
 {
@@ -61,6 +73,8 @@ ConVar g_hCvarSvCheats;
 ConVar g_hCvarNavEdit;
 ConVar g_hCvarPrereqEdit;
 ConVar g_hCvarElevatorEdit;
+ConVar g_hCvarVolumeEdit;
+TopMenu g_hAdminMenu = null;
 
 // CNavPrerequisite has no getters (origin/bounds/selection). These are tracked assumptions only.
 bool g_bMarked = false;
@@ -98,8 +112,50 @@ public void OnPluginStart()
 	g_hCvarNavEdit = FindConVar("sm_nav_edit");
 	g_hCvarPrereqEdit = FindConVar("sm_nav_prerequisite_edit");
 	g_hCvarElevatorEdit = FindConVar("sm_nav_elevator_edit");
+	g_hCvarVolumeEdit = FindConVar("sm_nav_volume_edit");
 
 	g_PrereqCache = new ArrayList(sizeof(PrereqCacheEntry));
+
+	if (LibraryExists("adminmenu"))
+	{
+		Handle adminTopMenu = GetAdminTopMenu();
+
+		if (adminTopMenu != null)
+		{
+			OnAdminMenuReady(adminTopMenu);
+		}
+	}
+}
+
+public void OnAdminMenuReady(Handle topmenu)
+{
+	TopMenu topMenu = TopMenu.FromHandle(topmenu);
+
+	if (topMenu == g_hAdminMenu)
+	{
+		return;
+	}
+
+	g_hAdminMenu = topMenu;
+
+	TopMenuObject serverCommands = g_hAdminMenu.FindCategory("ServerCommands");
+
+	if (serverCommands != INVALID_TOPMENUOBJECT)
+	{
+		g_hAdminMenu.AddItem("sm_navbot_mesh_editor", AdminMenu_MeshEditor, serverCommands, "sm_navbot_mesh_editor", ADMFLAG_ROOT);
+	}
+}
+
+public void AdminMenu_MeshEditor(TopMenu topmenu, TopMenuAction action, TopMenuObject topobj_id, int param, char[] buffer, int maxlength)
+{
+	if (action == TopMenuAction_DisplayOption)
+	{
+		Format(buffer, maxlength, "NavBot Mesh Editor");
+	}
+	else if (action == TopMenuAction_SelectOption)
+	{
+		ShowTopMenu(param);
+	}
 }
 
 public Action Cmd_OpenMenu(int client, int args)
@@ -117,10 +173,11 @@ public Action Cmd_OpenMenu(int client, int args)
 void ShowTopMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_Top);
-	menu.SetTitle("NavBot Mesh Editor");
+	menu.SetTitle("NavBot Mesh Editor v%s", PLUGIN_VERSION);
 	menu.AddItem("setup", "Server Setup");
 	menu.AddItem("prereq", "Prerequisite");
 	menu.AddItem("elevator", "Elevators");
+	menu.AddItem("blocker", "Volumes");
 	menu.ExitButton = true;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -144,6 +201,570 @@ public int MenuHandler_Top(Menu menu, MenuAction action, int client, int positio
 		{
 			ShowElevatorMenu(client);
 		}
+		else if (StrEqual(info, "blocker"))
+		{
+			ShowBlockerMenu(client);
+		}
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerMenu(int client)
+{
+	if (g_hCvarVolumeEdit == null) { g_hCvarVolumeEdit = FindConVar("sm_nav_volume_edit"); }
+
+	Menu menu = new Menu(MenuHandler_Blocker);
+	menu.SetTitle("Volumes%s%s", g_BlockerSelected ? " [SELECTED]" : "", (g_hCvarVolumeEdit != null && g_hCvarVolumeEdit.BoolValue) ? "" : " [EDITING OFF]");
+
+	bool volumeEditingEnabled = (g_hCvarVolumeEdit != null && g_hCvarVolumeEdit.BoolValue);
+
+	char editLabel[32];
+	Format(editLabel, sizeof(editLabel), "Volume Edit: %s", volumeEditingEnabled ? "ON" : "OFF");
+	menu.AddItem("voledit", editLabel);
+
+	menu.AddItem("create", "Create", (!volumeEditingEnabled || g_BlockerSelected) ? ITEMDRAW_DISABLED : ITEMDRAW_DEFAULT);
+	menu.AddItem("selectnearest", "Select Nearest", volumeEditingEnabled ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.AddItem("deselect", "Deselect", (volumeEditingEnabled && g_BlockerSelected) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.AddItem("conflicts", "Check For Conflicts", volumeEditingEnabled ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.AddItem("edit", "Edit", (volumeEditingEnabled && g_BlockerSelected) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_Blocker(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "voledit"))
+		{
+			if (g_hCvarVolumeEdit != null) { g_hCvarVolumeEdit.SetBool(!g_hCvarVolumeEdit.BoolValue); }
+			ShowBlockerMenu(client);
+		}
+		else if (StrEqual(info, "create"))
+		{
+			ServerCommand("sm_nav_volume_create");
+			g_BlockerHalfX = 32.0;
+			g_BlockerHalfY = 32.0;
+			g_BlockerHeightZ = 64.0;
+			ApplyBlockerBounds();
+			ReplyToCommand(client, "Created volume at your position and sized it to 64x64x64 (real engine default is zero-size and invisible -- this plugin sizes it up automatically so you can see it). Use Edit > Resize to adjust.");
+			ShowBlockerMenu(client);
+		}
+		else if (StrEqual(info, "selectnearest"))
+		{
+			ServerCommand("sm_nav_volume_select");
+
+			if (!g_BlockerSelected)
+			{
+				g_BlockerHalfX = 32.0;
+				g_BlockerHalfY = 32.0;
+				g_BlockerHeightZ = 32.0;
+				ReplyToCommand(client, "Selected. Size assumed 32x32x32.");
+			}
+			else
+			{
+				ReplyToCommand(client, "Re-selected. Size unchanged.");
+			}
+
+			g_BlockerSelected = true;
+			ShowBlockerMenu(client);
+		}
+		else if (StrEqual(info, "deselect"))
+		{
+			ServerCommand("sm_nav_volume_deselect");
+			g_BlockerSelected = false;
+			ReplyToCommand(client, "Deselected.");
+			ShowBlockerMenu(client);
+		}
+		else if (StrEqual(info, "conflicts"))
+		{
+			ServerCommand("sm_nav_volume_check_for_conflicts");
+			ReplyToCommand(client, "Checked for conflicts -- see server console for results.");
+			ShowBlockerMenu(client);
+		}
+		else if (StrEqual(info, "edit"))
+		{
+			ShowBlockerEditMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowTopMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerEditMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerEdit);
+	menu.SetTitle("Edit Volume");
+	menu.AddItem("resize", "Resize");
+	menu.AddItem("origin", "Move to here");
+	menu.AddItem("team", "Set Team (actually blocks that team)");
+	menu.AddItem("toggle", "Toggle Condition");
+	menu.AddItem("showtarget", "Show Target Entity (10s)");
+	menu.AddItem("delete", "Delete");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerEdit(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "resize"))
+		{
+			ShowBlockerResizeMenu(client);
+		}
+		else if (StrEqual(info, "origin"))
+		{
+			ServerCommand("sm_nav_volume_set_origin");
+			ReplyToCommand(client, "Moved to your position.");
+			ShowBlockerEditMenu(client);
+		}
+		else if (StrEqual(info, "team"))
+		{
+			ShowBlockerTeamMenu(client);
+		}
+		else if (StrEqual(info, "toggle"))
+		{
+			ShowBlockerToggleTypeMenu(client);
+		}
+		else if (StrEqual(info, "showtarget"))
+		{
+			ServerCommand("sm_nav_volume_show_target_entity");
+			ReplyToCommand(client, "Highlighting target entity for 10 seconds.");
+			ShowBlockerEditMenu(client);
+		}
+		else if (StrEqual(info, "delete"))
+		{
+			ShowBlockerDeleteConfirm(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerDeleteConfirm(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerDeleteConfirm);
+	menu.SetTitle("Delete this volume? This cannot be undone.");
+	menu.AddItem("yes", "Yes, delete it");
+	menu.AddItem("no", "No, go back");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerDeleteConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes"))
+		{
+			ServerCommand("sm_nav_volume_delete");
+			g_BlockerSelected = false;
+			ReplyToCommand(client, "Deleted.");
+			ShowBlockerMenu(client);
+		}
+		else
+		{
+			ShowBlockerEditMenu(client);
+		}
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ApplyBlockerBounds()
+{
+	ServerCommand("sm_nav_volume_set_bounds %.1f %.1f 0 %.1f %.1f %.1f", -g_BlockerHalfX, -g_BlockerHalfY, g_BlockerHalfX, g_BlockerHalfY, g_BlockerHeightZ);
+	ServerCommand("sm_nav_volume_draw_areas");
+}
+
+void ShowBlockerResizeMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerResize);
+	menu.SetTitle("Resize Volume");
+	menu.AddItem("x+", "X+");
+	menu.AddItem("x-", "X-");
+	menu.AddItem("y+", "Y+");
+	menu.AddItem("y-", "Y-");
+	menu.AddItem("z+", "Z+");
+	menu.AddItem("z-", "Z-");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerResize(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "x+")) { g_BlockerHalfX += SIZE_STEP; }
+		else if (StrEqual(info, "x-")) { g_BlockerHalfX = (g_BlockerHalfX - SIZE_STEP < SIZE_STEP) ? SIZE_STEP : g_BlockerHalfX - SIZE_STEP; }
+		else if (StrEqual(info, "y+")) { g_BlockerHalfY += SIZE_STEP; }
+		else if (StrEqual(info, "y-")) { g_BlockerHalfY = (g_BlockerHalfY - SIZE_STEP < SIZE_STEP) ? SIZE_STEP : g_BlockerHalfY - SIZE_STEP; }
+		else if (StrEqual(info, "z+")) { g_BlockerHeightZ += SIZE_STEP; }
+		else if (StrEqual(info, "z-")) { g_BlockerHeightZ = (g_BlockerHeightZ - SIZE_STEP < SIZE_STEP) ? SIZE_STEP : g_BlockerHeightZ - SIZE_STEP; }
+
+		ApplyBlockerBounds();
+		ShowBlockerResizeMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerEditMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerTeamMenu(int client)
+{
+	char folder[32];
+	GetGameFolderName(folder, sizeof(folder));
+
+	if (!StrEqual(folder, "zps", false))
+	{
+		ReplyToCommand(client, "Team menu not configured for game folder \"%s\" (only ZPS supported so far).", folder);
+		return;
+	}
+
+	Menu menu = new Menu(MenuHandler_BlockerTeam);
+	menu.SetTitle("Set Volume Team (actually blocks this team)");
+	menu.AddItem("2", "Survivors (#2)");
+	menu.AddItem("3", "Zombies (#3)");
+	menu.AddItem("-2", "Any / Neutral (#-2)");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerTeam(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		ServerCommand("sm_nav_volume_set_team %s", info);
+		ReplyToCommand(client, "Volume team set to %s.", info);
+		ShowBlockerEditMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerEditMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerToggleTypeMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerToggleType);
+	menu.SetTitle("Toggle Condition Type");
+	menu.AddItem("1", "Entity Exists");
+	menu.AddItem("2", "Entity Alive");
+	menu.AddItem("3", "Entity Enabled");
+	menu.AddItem("4", "Entity Locked");
+	menu.AddItem("8", "Entity Visible");
+	menu.AddItem("5", "Entity Team");
+	menu.AddItem("6", "Entity Toggle State");
+	menu.AddItem("clear", "Clear");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleType(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[16];
+		char label[32];
+		menu.GetItem(position, info, sizeof(info), _, label, sizeof(label));
+
+		if (StrEqual(info, "clear"))
+		{
+			ServerCommand("sm_nav_volume_set_toggle_condition -clear");
+			ReplyToCommand(client, "Toggle condition cleared.");
+			ShowBlockerToggleTypeMenu(client);
+			return 0;
+		}
+
+		g_PendingBlockerToggleType = StringToInt(info);
+		strcopy(g_PendingBlockerToggleLabel, sizeof(g_PendingBlockerToggleLabel), label);
+		ShowBlockerToggleTraceMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerEditMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerToggleTraceMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerToggleTrace);
+	menu.SetTitle("%s -- aim at entity then press Select", g_PendingBlockerToggleLabel);
+	menu.AddItem("select", "Select");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleTrace(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		float eyePos[3], eyeAng[3];
+		GetClientEyePosition(client, eyePos);
+		GetClientEyeAngles(client, eyeAng);
+
+		TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_EntityOnly, client);
+
+		int hitEntity = -1;
+
+		if (TR_DidHit())
+		{
+			hitEntity = TR_GetEntityIndex();
+		}
+
+		if (hitEntity <= 0)
+		{
+			ReplyToCommand(client, "No entity found under your crosshair.");
+			ShowBlockerToggleTraceMenu(client);
+			return 0;
+		}
+
+		ShowBlockerToggleConfirmMenu(client, hitEntity);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerToggleTypeMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerToggleConfirmMenu(int client, int entity)
+{
+	char classname[64];
+	GetEntityClassname(entity, classname, sizeof(classname));
+
+	char name[64];
+	GetEntPropString(entity, Prop_Data, "m_iName", name, sizeof(name));
+
+	if (name[0] == '\0') { strcopy(name, sizeof(name), "<no targetname>"); }
+
+	g_PendingBlockerToggleEntity = entity;
+
+	Menu menu = new Menu(MenuHandler_BlockerToggleConfirm);
+	menu.SetTitle("%s (%s) #%d -- use for %s?", name, classname, entity, g_PendingBlockerToggleLabel);
+	menu.AddItem("yes", "Yes");
+	menu.AddItem("no", "No");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes"))
+		{
+			if (g_PendingBlockerToggleType == TC_TEAM)
+			{
+				ShowBlockerToggleTeamValueMenu(client);
+			}
+			else if (g_PendingBlockerToggleType == TC_TOGGLE_STATE)
+			{
+				ShowBlockerToggleStateValueMenu(client);
+			}
+			else
+			{
+				g_PendingBlockerToggleValue[0] = '\0';
+				ShowBlockerToggleInvertMenu(client);
+			}
+		}
+		else
+		{
+			g_PendingBlockerToggleEntity = -1;
+			ReplyToCommand(client, "Cancelled.");
+			ShowBlockerToggleTraceMenu(client);
+		}
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerToggleTeamValueMenu(int client)
+{
+	char folder[32];
+	GetGameFolderName(folder, sizeof(folder));
+
+	if (!StrEqual(folder, "zps", false))
+	{
+		ReplyToCommand(client, "Team values not configured for game folder \"%s\" (only ZPS supported so far).", folder);
+		return;
+	}
+
+	Menu menu = new Menu(MenuHandler_BlockerToggleTeamValue);
+	menu.SetTitle("Match team on entity #%d?", g_PendingBlockerToggleEntity);
+	menu.AddItem("2", "Survivors (#2)");
+	menu.AddItem("3", "Zombies (#3)");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleTeamValue(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		strcopy(g_PendingBlockerToggleValue, sizeof(g_PendingBlockerToggleValue), info);
+		ShowBlockerToggleInvertMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerToggleTypeMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerToggleStateValueMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerToggleStateValue);
+	menu.SetTitle("Match toggle state on entity #%d?", g_PendingBlockerToggleEntity);
+	menu.AddItem("0", "At Top (#0)");
+	menu.AddItem("1", "At Bottom (#1)");
+	menu.AddItem("2", "Going Up (#2)");
+	menu.AddItem("3", "Going Down (#3)");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleStateValue(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		strcopy(g_PendingBlockerToggleValue, sizeof(g_PendingBlockerToggleValue), info);
+		ShowBlockerToggleInvertMenu(client);
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerToggleTypeMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowBlockerToggleInvertMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerToggleInvert);
+	menu.SetTitle("Invert this condition? (i.e. trigger when NOT true)");
+	menu.AddItem("yes", "Yes, invert");
+	menu.AddItem("no", "No, normal");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleInvert(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		bool invert = StrEqual(info, "yes");
+
+		if (g_PendingBlockerToggleValue[0] != '\0')
+		{
+			ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s%s", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType, g_PendingBlockerToggleValue, invert ? " -toggleinverted" : "");
+		}
+		else
+		{
+			ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d%s", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType, invert ? " -toggleinverted" : "");
+		}
+
+		ReplyToCommand(client, "%s set on entity #%d%s.", g_PendingBlockerToggleLabel, g_PendingBlockerToggleEntity, invert ? " (inverted)" : "");
+		g_PendingBlockerToggleEntity = -1;
+		ShowBlockerToggleTypeMenu(client);
 	}
 	else if (action == MenuAction_End)
 	{
@@ -1284,14 +1905,7 @@ public bool TraceFilter_EntityOnly(int entity, int contentsMask, any data)
 
 bool IsAllowedClassname(const char[] taskInfo, const char[] classname)
 {
-	if (StrEqual(taskInfo, "3"))
-	{
-		for (int i = 0; i < sizeof(g_DestroyEntityClassnames); i++)
-		{
-			if (StrEqual(classname, g_DestroyEntityClassnames[i], false)) { return true; }
-		}
-	}
-	else if (StrEqual(taskInfo, "4"))
+	if (StrEqual(taskInfo, "4"))
 	{
 		for (int i = 0; i < sizeof(g_UseEntityClassnames); i++)
 		{
@@ -1340,7 +1954,18 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 		char classname[64];
 		GetEntityClassname(hitEntity, classname, sizeof(classname));
 
-		if (!IsAllowedClassname(g_PendingTaskInfo, classname))
+		bool allowed;
+
+		if (StrEqual(g_PendingTaskInfo, "3"))
+		{
+			allowed = NavBotModHelpers.IsEntityBreakable(hitEntity);
+		}
+		else
+		{
+			allowed = IsAllowedClassname(g_PendingTaskInfo, classname);
+		}
+
+		if (!allowed)
 		{
 			ReplyToCommand(client, "\"%s\" is not a valid entity type for %s.", classname, g_PendingTaskLabel);
 			ShowEntityTaskMenu(client, g_PendingTaskInfo, g_PendingTaskLabel);
