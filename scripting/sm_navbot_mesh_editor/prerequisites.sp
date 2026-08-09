@@ -21,8 +21,6 @@ enum struct PrereqCacheEntry
 // func_door_rotating: TS_AT_BOTTOM (1) = closed (confirmed in NavBot's movement.cpp).
 #define TS_AT_BOTTOM 1
 
-static const char g_UseEntityClassnames[][] = { "func_button", "func_door", "func_door_rotating", "prop_door_rotating", "prop_doorseal", "prop_dynamic", "trigger_multiple" };
-
 // No getters exist -- tracked assumptions only.
 bool g_bMarked = false;
 float g_HalfX = 0.0;
@@ -192,7 +190,6 @@ public int MenuHandler_Prereq(Menu menu, MenuAction action, int client, int posi
 				g_HalfY = 32.0;
 				g_HeightZ = 72.0;
 				g_CurrentTeam = -2;
-				ReplyToCommand(client, "Marked. No cached record nearby -- tracking reset to unknown. Verify with sm_nav_prereq_draw_areas if not newly created.");
 			}
 
 			ShowPrereqMenu(client);
@@ -283,7 +280,7 @@ public int MenuHandler_Edit(Menu menu, MenuAction action, int client, int positi
 		}
 		else if (StrEqual(info, "toggle"))
 		{
-			ShowToggleTypeMenu(client);
+			ShowToggleConditionsMenu(client);
 		}
 	}
 	else if (action == MenuAction_Cancel)
@@ -462,27 +459,9 @@ void ShowEntityTaskMenu(int client, const char[] taskInfo, const char[] taskLabe
 	menu.AddItem("select", "Select");
 	menu.AddItem("clear", "Clear");
 
-	if (StrEqual(taskInfo, "3"))
-	{
-		menu.AddItem("melee", "Use Melee Only");
-	}
-
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
-}
-
-bool IsAllowedClassname(const char[] taskInfo, const char[] classname)
-{
-	if (StrEqual(taskInfo, "4"))
-	{
-		for (int i = 0; i < sizeof(g_UseEntityClassnames); i++)
-		{
-			if (StrEqual(classname, g_UseEntityClassnames[i], false)) { return true; }
-		}
-	}
-
-	return false;
 }
 
 public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int position)
@@ -495,13 +474,6 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 		if (StrEqual(info, "clear"))
 		{
 			ReplyToCommand(client, "Not possible: sm_nav_prereq_set_goal_entity rejects clearing (index 0 is blocked, invalid indexes just fail). No entity-only clear exists in NavBot. Set task to None to reset fully.");
-			ShowEntityTaskMenu(client, g_PendingTaskInfo, g_PendingTaskLabel);
-			return 0;
-		}
-
-		if (StrEqual(info, "melee"))
-		{
-			ServerCommand("sm_nav_prereq_set_goal_data 1");
 			ShowEntityTaskMenu(client, g_PendingTaskInfo, g_PendingTaskLabel);
 			return 0;
 		}
@@ -537,7 +509,7 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 		}
 		else
 		{
-			allowed = IsAllowedClassname(g_PendingTaskInfo, classname);
+			allowed = (StrContains(classname, "trigger_", false) != 0);
 		}
 
 		if (!allowed)
@@ -595,13 +567,97 @@ public int MenuHandler_EntityConfirm(Menu menu, MenuAction action, int client, i
 			strcopy(g_CurrentGoalClassname, sizeof(g_CurrentGoalClassname), g_PendingEntityClassname);
 			g_CurrentGoalEntity = g_PendingEntity;
 			SyncActiveCacheEntry();
+			g_PendingEntity = -1;
+
+			if (StrEqual(g_PendingTaskInfo, "3"))
+			{
+				ShowDestroyWeaponMenu(client);
+				return 0;
+			}
+
+			ShowEditMenu(client);
+			return 0;
 		}
 		else
 		{
+			g_PendingEntity = -1;
 		}
 
-		g_PendingEntity = -1;
 		ShowEntityTaskMenu(client, g_PendingTaskInfo, g_PendingTaskLabel);
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowDestroyWeaponMenu(int client)
+{
+	g_PrereqMenuClient = client;
+	Menu menu = new Menu(MenuHandler_DestroyWeapon);
+	menu.SetTitle("Destroy with?");
+	menu.AddItem("any", "Any Weapon");
+	menu.AddItem("melee", "Melee Only");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_DestroyWeapon(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "melee"))
+		{
+			ServerCommand("sm_nav_prereq_set_goal_data 1");
+		}
+
+		ShowEditMenu(client);
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowToggleConditionsMenu(int client)
+{
+	g_PrereqMenuClient = client;
+	Menu menu = new Menu(MenuHandler_ToggleConditions);
+	menu.SetTitle("Toggle Conditions");
+	menu.AddItem("set", "Set Condition");
+	menu.AddItem("invert", "Invert Condition");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ToggleConditions(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "set"))
+		{
+			ShowToggleTypeMenu(client);
+		}
+		else if (StrEqual(info, "invert"))
+		{
+			ServerCommand("sm_nav_prereq_set_toggle_condition -toggleinverted");
+			ShowToggleConditionsMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowEditMenu(client); }
 	}
 	else if (action == MenuAction_End)
 	{
@@ -640,7 +696,7 @@ public int MenuHandler_ToggleType(Menu menu, MenuAction action, int client, int 
 		if (StrEqual(info, "clear"))
 		{
 			ServerCommand("sm_nav_prereq_set_toggle_condition -clear");
-			ShowToggleTypeMenu(client);
+			ShowToggleConditionsMenu(client);
 			return 0;
 		}
 
@@ -658,7 +714,7 @@ public int MenuHandler_ToggleType(Menu menu, MenuAction action, int client, int 
 	}
 	else if (action == MenuAction_Cancel)
 	{
-		if (position == MenuCancel_ExitBack) { ShowEditMenu(client); }
+		if (position == MenuCancel_ExitBack) { ShowToggleConditionsMenu(client); }
 	}
 	else if (action == MenuAction_End)
 	{
@@ -819,49 +875,10 @@ void FinishToggleCondition(int client)
 	}
 	else
 	{
-		g_PendingToggleValue[0] = '\0';
-		ShowToggleInvertMenu(client);
-	}
-}
-
-void ShowToggleInvertMenu(int client)
-{
-	g_PrereqMenuClient = client;
-	Menu menu = new Menu(MenuHandler_ToggleInvert);
-	menu.SetTitle("Invert this condition? (i.e. trigger when NOT true)");
-	menu.AddItem("yes", "Yes, invert");
-	menu.AddItem("no", "No, normal");
-	menu.ExitButton = false;
-	menu.Display(client, MENU_TIME_FOREVER);
-}
-
-public int MenuHandler_ToggleInvert(Menu menu, MenuAction action, int client, int position)
-{
-	if (action == MenuAction_Select)
-	{
-		char info[8];
-		menu.GetItem(position, info, sizeof(info));
-
-		bool invert = StrEqual(info, "yes");
-
-		if (g_PendingToggleValue[0] != '\0')
-		{
-			ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s%s", g_PendingToggleEntity, g_PendingToggleType, g_PendingToggleValue, invert ? " -toggleinverted" : "");
-		}
-		else
-		{
-			ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d%s", g_PendingToggleEntity, g_PendingToggleType, invert ? " -toggleinverted" : "");
-		}
-
+		ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d", g_PendingToggleEntity, g_PendingToggleType);
 		g_PendingToggleEntity = -1;
-		ShowToggleTypeMenu(client);
+		ShowToggleConditionsMenu(client);
 	}
-	else if (action == MenuAction_End)
-	{
-		delete menu;
-	}
-
-	return 0;
 }
 
 void ShowToggleTeamValueMenu(int client)
@@ -900,7 +917,9 @@ public int MenuHandler_ToggleTeamValue(Menu menu, MenuAction action, int client,
 		menu.GetItem(position, info, sizeof(info));
 
 		strcopy(g_PendingToggleValue, sizeof(g_PendingToggleValue), info);
-		ShowToggleInvertMenu(client);
+		ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s", g_PendingToggleEntity, g_PendingToggleType, g_PendingToggleValue);
+		g_PendingToggleEntity = -1;
+		ShowToggleConditionsMenu(client);
 	}
 	else if (action == MenuAction_Cancel)
 	{
@@ -936,7 +955,9 @@ public int MenuHandler_ToggleStateValue(Menu menu, MenuAction action, int client
 		menu.GetItem(position, info, sizeof(info));
 
 		strcopy(g_PendingToggleValue, sizeof(g_PendingToggleValue), info);
-		ShowToggleInvertMenu(client);
+		ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s", g_PendingToggleEntity, g_PendingToggleType, g_PendingToggleValue);
+		g_PendingToggleEntity = -1;
+		ShowToggleConditionsMenu(client);
 	}
 	else if (action == MenuAction_Cancel)
 	{
