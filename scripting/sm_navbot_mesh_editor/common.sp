@@ -4,7 +4,15 @@
 
 #define SIZE_STEP 10.0
 
-// Confirmed via sm_nav_scripting_list_conditions. Shared by Prerequisite and Volume toggles.
+// Which feature section a client currently has open, if any.
+#define SECTION_NONE 0
+#define SECTION_PREREQ 1
+#define SECTION_ELEVATOR 2
+#define SECTION_VOLUME 3
+#define SECTION_PLACES 4
+int g_ClientSection[MAXPLAYERS + 1];
+
+// Confirmed via sm_nav_scripting_list_conditions.
 #define TC_EXISTS 1
 #define TC_ALIVE 2
 #define TC_ENABLED 3
@@ -13,12 +21,44 @@
 #define TC_TOGGLE_STATE 6
 #define TC_VISIBLE 8
 
-public bool TraceFilter_EntityOnly(int entity, int contentsMask, any data)
+// Common clip/blocker classnames, not tied to one game.
+static const char g_CommonIgnoredClassnames[][] = { "func_clip", "func_playerclip" };
+
+// ZPS: confirmed func_humanclip via live testing.
+static const char g_ZPSIgnoredClassnames[][] = { "func_humanclip" };
+
+bool IsIgnoredClassname(const char[] classname)
 {
-	return entity != 0 && entity != data;
+	for (int i = 0; i < sizeof(g_CommonIgnoredClassnames); i++)
+	{
+		if (StrEqual(classname, g_CommonIgnoredClassnames[i], false)) { return true; }
+	}
+
+	char folder[32];
+	GetGameFolderName(folder, sizeof(folder));
+
+	if (StrEqual(folder, "zps", false))
+	{
+		for (int i = 0; i < sizeof(g_ZPSIgnoredClassnames); i++)
+		{
+			if (StrEqual(classname, g_ZPSIgnoredClassnames[i], false)) { return true; }
+		}
+	}
+
+	return false;
 }
 
-// Team support per game. Only ZPS confirmed so far.
+public bool TraceFilter_EntityOnly(int entity, int contentsMask, any data)
+{
+	if (entity == 0 || entity == data) { return false; }
+
+	char classname[64];
+	GetEntityClassname(entity, classname, sizeof(classname));
+
+	return !IsIgnoredClassname(classname);
+}
+
+// Only ZPS confirmed so far.
 bool IsTeamMenuSupported()
 {
 	char folder[32];
@@ -26,7 +66,18 @@ bool IsTeamMenuSupported()
 	return StrEqual(folder, "zps", false);
 }
 
-// Display name for a team index, per game. ZPS: 2=Survivors, 3=Zombies, -2=Any.
+// Checks support and replies with the reason if not. Returns false if the caller should bail.
+bool CheckTeamMenuSupported(int client)
+{
+	if (IsTeamMenuSupported()) { return true; }
+
+	char folder[32];
+	GetGameFolderName(folder, sizeof(folder));
+	ReplyToCommand(client, "Team menu not configured for game folder \"%s\".", folder);
+	return false;
+}
+
+// ZPS: 2=Survivors, 3=Zombies, -2=Any.
 void GetTeamDisplayName(int teamIndex, char[] buffer, int maxlen)
 {
 	switch (teamIndex)

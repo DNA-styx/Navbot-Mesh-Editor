@@ -1,7 +1,5 @@
 /**
- * NavBot Mesh Editor
- * Menu-driven nav mesh editing for NavBot: Prerequisites, Elevators, Volumes.
- * Entry point, admin menu integration, and Server Setup toggles live here;
+ * NavBot Mesh Editor -- Prerequisites, Elevators, Volumes. Entry point and Server Setup here;
  * each feature has its own file under sm_navbot_mesh_editor/.
  */
 
@@ -11,9 +9,11 @@
 #include <sourcemod>
 #include <sdktools>
 #include <adminmenu>
+#undef REQUIRE_EXTENSIONS
+#undef REQUIRE_PLUGIN
 #include <navbot>
 
-#define PLUGIN_VERSION "0.34.0"
+#define PLUGIN_VERSION "0.51.3"
 
 public Plugin myinfo =
 {
@@ -23,6 +23,20 @@ public Plugin myinfo =
 	version = PLUGIN_VERSION,
 	url = "https://github.com/DNA-styx/Navbot-Mesh-Editor"
 };
+
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+{
+	if (late)
+	{
+		if (!LibraryExists("navbot"))
+		{
+			strcopy(error, err_max, "NavBot extension not running!");
+			return APLRes_SilentFailure;
+		}
+	}
+
+	return APLRes_Success;
+}
 
 ConVar g_hCvarSvCheats;
 ConVar g_hCvarNavEdit;
@@ -35,6 +49,7 @@ TopMenu g_hAdminMenu = null;
 #include "sm_navbot_mesh_editor/prerequisites.sp"
 #include "sm_navbot_mesh_editor/elevators.sp"
 #include "sm_navbot_mesh_editor/volumes.sp"
+#include "sm_navbot_mesh_editor/places.sp"
 #include "sm_navbot_mesh_editor/setup.sp"
 
 public void OnPluginStart()
@@ -60,19 +75,30 @@ public void OnPluginStart()
 	}
 }
 
-// NavBot clears selection state (prereq/volume/elevator) at the start of every mesh load, before
-// even reading the file (CNavMesh::Load -> Reset -> DestroyNavigationMesh). So by the time this
-// fires, nothing is selected in the engine -- syncing our tracking here is exact, not a guess.
+// Engine clears all selection state on load -- syncing here is exact, not a guess.
 public void OnNavBotNavMeshLoaded()
 {
 	g_bMarked = false;
 	g_ActiveCacheIndex = -1;
 	g_BlockerSelected = false;
 	g_ElevatorSelected = false;
+	g_PlaceModeOn = false;
+	g_PlacePaintingOn = false;
 
-	if (g_PrereqMenuClient > 0 && IsClientInGame(g_PrereqMenuClient))
+	for (int client = 1; client <= MaxClients; client++)
 	{
-		ShowPrereqMenu(g_PrereqMenuClient);
+		if (!IsClientInGame(client)) { continue; }
+
+		int section = g_ClientSection[client];
+		g_ClientSection[client] = SECTION_NONE;
+
+		switch (section)
+		{
+			case SECTION_PREREQ: ShowPrereqMenu(client);
+			case SECTION_ELEVATOR: ShowElevatorMenu(client);
+			case SECTION_VOLUME: ShowBlockerMenu(client);
+			case SECTION_PLACES: ShowPlacesMenu(client);
+		}
 	}
 }
 
@@ -121,12 +147,21 @@ public Action Cmd_OpenMenu(int client, int args)
 
 void ShowTopMenu(int client)
 {
+	if (g_ClientSection[client] == SECTION_PLACES && g_PlaceModeOn)
+	{
+		ServerCommand("sm_nav_toggle_place_mode");
+		g_PlaceModeOn = false;
+	}
+
+	g_ClientSection[client] = SECTION_NONE;
+
 	Menu menu = new Menu(MenuHandler_Top);
 	menu.SetTitle("NavBot Mesh Editor v%s", PLUGIN_VERSION);
 	menu.AddItem("setup", "Server Setup");
 	menu.AddItem("prereq", "Prerequisites");
 	menu.AddItem("elevator", "Elevators");
-	menu.AddItem("blocker", "Volumes");
+	menu.AddItem("volume", "Volumes");
+	menu.AddItem("places", "Places");
 	menu.ExitButton = true;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -150,9 +185,13 @@ public int MenuHandler_Top(Menu menu, MenuAction action, int client, int positio
 		{
 			ShowElevatorMenu(client);
 		}
-		else if (StrEqual(info, "blocker"))
+		else if (StrEqual(info, "volume"))
 		{
 			ShowBlockerMenu(client);
+		}
+		else if (StrEqual(info, "places"))
+		{
+			ShowPlacesMenu(client);
 		}
 	}
 	else if (action == MenuAction_End)
