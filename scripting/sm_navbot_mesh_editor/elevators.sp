@@ -1,18 +1,19 @@
 /**
- * Elevators: create/select/delete/team/type, plus floor management and per-floor
- * configuration (call/use buttons, wait/floor position, toggle state).
+ * Elevators: create/select/delete/team/type, floor management, and per-floor config.
  */
 
-// func_elevator excluded: recognized by NavBot but not implemented (see NAVMESH_ELEVATORS.md).
+// func_elevator excluded: recognized but not implemented by NavBot.
 static const char g_ElevatorClassnames[][] = { "func_door", "func_movelinear", "func_tracktrain" };
 
-// Select/Clear are separate one-way commands, not a toggle. Tracked assumption only.
+// Select/Clear are one-way, not a toggle.
 bool g_ElevatorSelected = false;
 int g_PendingElevatorEntity = -1;
 char g_PendingButtonKind[8];
 
 void ShowElevatorMenu(int client)
 {
+	g_ClientSection[client] = SECTION_ELEVATOR;
+
 	if (g_hCvarElevatorEdit == null) { g_hCvarElevatorEdit = FindConVar("sm_nav_elevator_edit"); }
 
 	Menu menu = new Menu(MenuHandler_Elevator);
@@ -84,7 +85,7 @@ public int MenuHandler_Elevator(Menu menu, MenuAction action, int client, int po
 void ShowElevatorCreateTraceMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_ElevatorCreateTrace);
-	menu.SetTitle("Create Elevator -- aim at func_door/func_movelinear/func_tracktrain then press Select. Do this at the elevator's map spawn position.");
+	menu.SetTitle("Create Elevator -- aim at Elevator then press Select.");
 	menu.AddItem("select", "Select");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
@@ -191,7 +192,7 @@ public int MenuHandler_ElevatorCreateConfirm(Menu menu, MenuAction action, int c
 void ShowElevatorFloorsMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_ElevatorFloors);
-	menu.SetTitle("Floors -- aim at the nav area (inside the elevator) first");
+	menu.SetTitle("Floors -- aim at the nav area inside the elevator");
 	menu.AddItem("add", "Add Floor Here");
 	menu.AddItem("delete", "Delete Floor Here");
 	menu.AddItem("deleteall", "Delete All Floors");
@@ -570,20 +571,23 @@ public int MenuHandler_ElevatorDeleteConfirm(Menu menu, MenuAction action, int c
 
 void ShowElevatorTeamMenu(int client)
 {
-	char folder[32];
-	GetGameFolderName(folder, sizeof(folder));
+	if (!CheckTeamMenuSupported(client)) { return; }
 
-	if (!StrEqual(folder, "zps", false))
-	{
-		ReplyToCommand(client, "Team menu not configured for game folder \"%s\" (only ZPS supported so far).", folder);
-		return;
-	}
+	char name2[32], name3[32], nameAny[32];
+	GetTeamDisplayName(2, name2, sizeof(name2));
+	GetTeamDisplayName(3, name3, sizeof(name3));
+	GetTeamDisplayName(-2, nameAny, sizeof(nameAny));
+
+	char label2[40], label3[40], labelAny[40];
+	Format(label2, sizeof(label2), "%s (#2)", name2);
+	Format(label3, sizeof(label3), "%s (#3)", name3);
+	Format(labelAny, sizeof(labelAny), "%s (#-2)", nameAny);
 
 	Menu menu = new Menu(MenuHandler_ElevatorTeam);
 	menu.SetTitle("Set Elevator Team");
-	menu.AddItem("2", "Survivors (#2)");
-	menu.AddItem("3", "Zombies (#3)");
-	menu.AddItem("-2", "Any (#-2)");
+	menu.AddItem("2", label2);
+	menu.AddItem("3", label3);
+	menu.AddItem("-2", labelAny);
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);

@@ -1,6 +1,5 @@
 /**
  * Prerequisites: create/mark/delete/resize/team/task/toggle-condition editing.
- * Includes Watch Door (func_door_rotating) and a positional session cache.
  */
 
 #define CACHE_MATCH_MAX_DIST 150.0
@@ -18,10 +17,8 @@ enum struct PrereqCacheEntry
 }
 
 #define TOGGLE_CONDITION_ENTITY_TOGGLE_STATE 6
-// func_door_rotating: TS_AT_BOTTOM (1) = closed (confirmed in NavBot's movement.cpp).
 #define TS_AT_BOTTOM 1
 
-// No getters exist -- tracked assumptions only.
 bool g_bMarked = false;
 float g_HalfX = 0.0;
 float g_HalfY = 0.0;
@@ -32,7 +29,6 @@ char g_PendingTaskInfo[8];
 char g_PendingTaskLabel[32];
 char g_PendingEntityClassname[64];
 
-// Goal entity classname for the marked prereq, if set via our own Select/Yes flow.
 char g_CurrentGoalClassname[64];
 int g_CurrentGoalEntity = -1;
 int g_CurrentTeam = -2;
@@ -43,10 +39,8 @@ char g_PendingToggleLabel[32];
 int g_PendingToggleEntity = -1;
 char g_PendingToggleValue[8];
 
-// Session cache: our own record, matched by nearest position. Not authoritative.
 ArrayList g_PrereqCache = null;
 int g_ActiveCacheIndex = -1;
-int g_PrereqMenuClient = 0;
 
 int FindNearestCacheEntry(const float pos[3], float maxDist)
 {
@@ -92,7 +86,8 @@ void SyncActiveCacheEntry()
 
 void ShowPrereqMenu(int client)
 {
-	g_PrereqMenuClient = client;
+	g_ClientSection[client] = SECTION_PREREQ;
+
 	if (g_hCvarSvCheats == null) { g_hCvarSvCheats = FindConVar("sv_cheats"); }
 	if (g_hCvarNavEdit == null) { g_hCvarNavEdit = FindConVar("sm_nav_edit"); }
 	if (g_hCvarPrereqEdit == null) { g_hCvarPrereqEdit = FindConVar("sm_nav_prerequisite_edit"); }
@@ -220,7 +215,6 @@ public int MenuHandler_Prereq(Menu menu, MenuAction action, int client, int posi
 
 void ShowEditMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_Edit);
 	menu.SetTitle("Edit");
 	menu.AddItem("size", "Resize");
@@ -297,7 +291,6 @@ public int MenuHandler_Edit(Menu menu, MenuAction action, int client, int positi
 
 void ShowDeleteConfirm(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_DeleteConfirm);
 	menu.SetTitle("Delete this prerequisite? This cannot be undone.");
 	menu.AddItem("yes", "Yes, delete it");
@@ -341,14 +334,7 @@ public int MenuHandler_DeleteConfirm(Menu menu, MenuAction action, int client, i
 
 void ShowTeamMenu(int client)
 {
-	g_PrereqMenuClient = client;
-	if (!IsTeamMenuSupported())
-	{
-		char folder[32];
-		GetGameFolderName(folder, sizeof(folder));
-		ReplyToCommand(client, "Team menu not configured for game folder \"%s\".", folder);
-		return;
-	}
+	if (!CheckTeamMenuSupported(client)) { return; }
 
 	char name2[32], name3[32], nameAny[32];
 	GetTeamDisplayName(2, name2, sizeof(name2));
@@ -396,7 +382,6 @@ public int MenuHandler_Team(Menu menu, MenuAction action, int client, int positi
 
 void ShowTaskMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_Task);
 	menu.SetTitle("Set Task");
 	menu.AddItem("0", "None");
@@ -448,7 +433,6 @@ public int MenuHandler_Task(Menu menu, MenuAction action, int client, int positi
 
 void ShowEntityTaskMenu(int client, const char[] taskInfo, const char[] taskLabel)
 {
-	g_PrereqMenuClient = client;
 	strcopy(g_PendingTaskInfo, sizeof(g_PendingTaskInfo), taskInfo);
 	strcopy(g_PendingTaskLabel, sizeof(g_PendingTaskLabel), taskLabel);
 
@@ -473,7 +457,7 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 
 		if (StrEqual(info, "clear"))
 		{
-			ReplyToCommand(client, "Not possible: sm_nav_prereq_set_goal_entity rejects clearing (index 0 is blocked, invalid indexes just fail). No entity-only clear exists in NavBot. Set task to None to reset fully.");
+			ReplyToCommand(client, "Not possible: no entity-only clear exists. Set task to None to reset fully.");
 			ShowEntityTaskMenu(client, g_PendingTaskInfo, g_PendingTaskLabel);
 			return 0;
 		}
@@ -537,7 +521,6 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 
 void ShowEntityConfirmMenu(int client, int entity)
 {
-	g_PrereqMenuClient = client;
 	char classname[64];
 	GetEntityClassname(entity, classname, sizeof(classname));
 
@@ -595,7 +578,6 @@ public int MenuHandler_EntityConfirm(Menu menu, MenuAction action, int client, i
 
 void ShowDestroyWeaponMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_DestroyWeapon);
 	menu.SetTitle("Destroy with?");
 	menu.AddItem("any", "Any Weapon");
@@ -628,7 +610,6 @@ public int MenuHandler_DestroyWeapon(Menu menu, MenuAction action, int client, i
 
 void ShowToggleConditionsMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_ToggleConditions);
 	menu.SetTitle("Toggle Conditions");
 	menu.AddItem("set", "Set Condition");
@@ -669,7 +650,6 @@ public int MenuHandler_ToggleConditions(Menu menu, MenuAction action, int client
 
 void ShowToggleTypeMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_ToggleType);
 	menu.SetTitle("Toggle Condition Type");
 	menu.AddItem("1", "Entity Exists");
@@ -726,7 +706,6 @@ public int MenuHandler_ToggleType(Menu menu, MenuAction action, int client, int 
 
 void ShowToggleEntityChoiceMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_ToggleEntityChoice);
 	menu.SetTitle("%s -- which entity?", g_PendingToggleLabel);
 
@@ -770,7 +749,6 @@ public int MenuHandler_ToggleEntityChoice(Menu menu, MenuAction action, int clie
 
 void ShowToggleTraceMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_ToggleTrace);
 	menu.SetTitle("%s -- aim at entity then press Select", g_PendingToggleLabel);
 	menu.AddItem("select", "Select");
@@ -819,7 +797,6 @@ public int MenuHandler_ToggleTrace(Menu menu, MenuAction action, int client, int
 
 void ShowToggleTraceConfirmMenu(int client, int entity)
 {
-	g_PrereqMenuClient = client;
 	char classname[64];
 	GetEntityClassname(entity, classname, sizeof(classname));
 
@@ -883,14 +860,7 @@ void FinishToggleCondition(int client)
 
 void ShowToggleTeamValueMenu(int client)
 {
-	g_PrereqMenuClient = client;
-	if (!IsTeamMenuSupported())
-	{
-		char folder[32];
-		GetGameFolderName(folder, sizeof(folder));
-		ReplyToCommand(client, "Team values not configured for game folder \"%s\".", folder);
-		return;
-	}
+	if (!CheckTeamMenuSupported(client)) { return; }
 
 	char name2[32], name3[32];
 	GetTeamDisplayName(2, name2, sizeof(name2));
@@ -935,13 +905,12 @@ public int MenuHandler_ToggleTeamValue(Menu menu, MenuAction action, int client,
 
 void ShowToggleStateValueMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_ToggleStateValue);
 	menu.SetTitle("Match toggle state on entity #%d?", g_PendingToggleEntity);
-	menu.AddItem("0", "At Top (#0)");
-	menu.AddItem("1", "At Bottom (#1)");
-	menu.AddItem("2", "Going Up (#2)");
-	menu.AddItem("3", "Going Down (#3)");
+	menu.AddItem("0", "Open / At Top (#0)");
+	menu.AddItem("1", "Closed / At Bottom (#1)");
+	menu.AddItem("2", "Opening / Going Up (#2)");
+	menu.AddItem("3", "Closing / Going Down (#3)");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
@@ -973,13 +942,12 @@ public int MenuHandler_ToggleStateValue(Menu menu, MenuAction action, int client
 
 void ShowWatchDoorMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	char folder[32];
 	GetGameFolderName(folder, sizeof(folder));
 
 	if (!StrEqual(folder, "zps", false))
 	{
-		ReplyToCommand(client, "Watch Door not configured for game folder \"%s\" (only ZPS/func_door_rotating confirmed so far).", folder);
+		ReplyToCommand(client, "Watch Door not configured for game folder \"%s\".", folder);
 		return;
 	}
 
@@ -1053,7 +1021,6 @@ public int MenuHandler_WatchDoor(Menu menu, MenuAction action, int client, int p
 
 void ShowWatchDoorConfirmMenu(int client, int entity)
 {
-	g_PrereqMenuClient = client;
 	char name[64];
 	GetEntPropString(entity, Prop_Data, "m_iName", name, sizeof(name));
 
@@ -1101,7 +1068,6 @@ void ApplyBounds()
 
 void ShowSizeMenu(int client)
 {
-	g_PrereqMenuClient = client;
 	Menu menu = new Menu(MenuHandler_Size);
 	menu.SetTitle("Change Size");
 
