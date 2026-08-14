@@ -1,9 +1,7 @@
 /**
  * Volumes (nav blockers): create/select/delete/resize/team/toggle-condition editing.
- * Unlike Prerequisites, team assignment here actually blocks that team from the area.
  */
 
-// No getters. Real default bounds are (0,0,0)-(0,0,0), not visible until resized.
 bool g_BlockerSelected = false;
 float g_BlockerHalfX = 0.0;
 float g_BlockerHalfY = 0.0;
@@ -15,6 +13,8 @@ char g_PendingBlockerToggleValue[8];
 
 void ShowBlockerMenu(int client)
 {
+	g_ClientSection[client] = SECTION_VOLUME;
+
 	if (g_hCvarVolumeEdit == null) { g_hCvarVolumeEdit = FindConVar("sm_nav_volume_edit"); }
 
 	Menu menu = new Menu(MenuHandler_Blocker);
@@ -109,7 +109,7 @@ void ShowBlockerEditMenu(int client)
 	menu.SetTitle("Edit Volume");
 	menu.AddItem("resize", "Resize");
 	menu.AddItem("origin", "Move to here");
-	menu.AddItem("team", "Set Team (actually blocks that team)");
+	menu.AddItem("team", "Set Blocked Team");
 	menu.AddItem("toggle", "Toggle Condition");
 	menu.AddItem("showtarget", "Show Target Entity (10s)");
 	menu.AddItem("delete", "Delete");
@@ -252,13 +252,7 @@ public int MenuHandler_BlockerResize(Menu menu, MenuAction action, int client, i
 
 void ShowBlockerTeamMenu(int client)
 {
-	if (!IsTeamMenuSupported())
-	{
-		char folder[32];
-		GetGameFolderName(folder, sizeof(folder));
-		ReplyToCommand(client, "Team menu not configured for game folder \"%s\".", folder);
-		return;
-	}
+	if (!CheckTeamMenuSupported(client)) { return; }
 
 	char name2[32], name3[32], nameAny[32];
 	GetTeamDisplayName(2, name2, sizeof(name2));
@@ -457,13 +451,7 @@ public int MenuHandler_BlockerToggleConfirm(Menu menu, MenuAction action, int cl
 
 void ShowBlockerToggleTeamValueMenu(int client)
 {
-	if (!IsTeamMenuSupported())
-	{
-		char folder[32];
-		GetGameFolderName(folder, sizeof(folder));
-		ReplyToCommand(client, "Team values not configured for game folder \"%s\".", folder);
-		return;
-	}
+	if (!CheckTeamMenuSupported(client)) { return; }
 
 	char name2[32], name3[32];
 	GetTeamDisplayName(2, name2, sizeof(name2));
@@ -508,10 +496,10 @@ void ShowBlockerToggleStateValueMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_BlockerToggleStateValue);
 	menu.SetTitle("Match toggle state on entity #%d?", g_PendingBlockerToggleEntity);
-	menu.AddItem("0", "At Top (#0)");
-	menu.AddItem("1", "At Bottom (#1)");
-	menu.AddItem("2", "Going Up (#2)");
-	menu.AddItem("3", "Going Down (#3)");
+	menu.AddItem("0", "Open / At Top (#0)");
+	menu.AddItem("1", "Closed / At Bottom (#1)");
+	menu.AddItem("2", "Opening / Going Up (#2)");
+	menu.AddItem("3", "Closing / Going Down (#3)");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
@@ -543,8 +531,8 @@ void ShowBlockerToggleInvertMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_BlockerToggleInvert);
 	menu.SetTitle("Invert this condition? (i.e. trigger when NOT true)");
-	menu.AddItem("yes", "Yes, invert");
 	menu.AddItem("no", "No, normal");
+	menu.AddItem("yes", "Yes, invert");
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
