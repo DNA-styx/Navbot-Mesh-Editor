@@ -19,6 +19,7 @@ void ShowSetupMenu(int client)
 	menu.AddItem("navedit", navLabel);
 	menu.AddItem("roundrestart", "Force Round Restart");
 	menu.AddItem("showtriggers", "Show Triggers Toggle");
+	menu.AddItem("reloadcfg", "Reload .cfg");
 	menu.AddItem("unload", "Unload Plugin");
 
 	menu.ExitBackButton = true;
@@ -52,6 +53,10 @@ public int MenuHandler_Setup(Menu menu, MenuAction action, int client, int posit
 		{
 			ServerCommand("showtriggers_toggle");
 			ShowSetupMenu(client);
+		}
+		else if (StrEqual(info, "reloadcfg"))
+		{
+			ShowReloadCfgConfirm(client);
 		}
 		else if (StrEqual(info, "unload"))
 		{
@@ -90,6 +95,42 @@ public int MenuHandler_UnloadConfirm(Menu menu, MenuAction action, int client, i
 		if (StrEqual(info, "yes"))
 		{
 			ServerCommand("sm plugins unload sm_navbot_mesh_editor");
+		}
+		else
+		{
+			ShowSetupMenu(client);
+		}
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
+void ShowReloadCfgConfirm(int client)
+{
+	Menu menu = new Menu(MenuHandler_ReloadCfgConfirm);
+	menu.SetTitle("Reload map to pick up .cfg changes? Any unsaved nav mesh changes will be lost.");
+	menu.AddItem("yes", "Yes, reload");
+	menu.AddItem("no", "No, go back");
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_ReloadCfgConfirm(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "yes"))
+		{
+			char map[64];
+			GetCurrentMap(map, sizeof(map));
+			ServerCommand("changelevel %s", map);
 		}
 		else
 		{
