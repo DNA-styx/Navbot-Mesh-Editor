@@ -166,7 +166,7 @@ void ShowPlacesMenu(int client)
 {
 	if (g_ClientSection[client] != SECTION_PLACES)
 	{
-		ServerCommand("sm_nav_toggle_place_mode");
+		ServerCommand("sm_nav_set_place_mode 1");
 		g_PlaceModeOn = true;
 		g_ClientSection[client] = SECTION_PLACES;
 	}
