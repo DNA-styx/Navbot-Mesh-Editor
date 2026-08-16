@@ -13,7 +13,7 @@
 #undef REQUIRE_PLUGIN
 #include <navbot>
 
-#define PLUGIN_VERSION "0.51.3"
+#define PLUGIN_VERSION "0.55.0"
 
 public Plugin myinfo =
 {
@@ -75,7 +75,7 @@ public void OnPluginStart()
 	}
 }
 
-// Engine clears all selection state on load -- syncing here is exact, not a guess.
+// Engine clears all selection state on load
 public void OnNavBotNavMeshLoaded()
 {
 	g_bMarked = false;
@@ -91,6 +91,8 @@ public void OnNavBotNavMeshLoaded()
 
 		int section = g_ClientSection[client];
 		g_ClientSection[client] = SECTION_NONE;
+
+		if (section == SECTION_NONE) { continue; }
 
 		switch (section)
 		{
@@ -147,9 +149,9 @@ public Action Cmd_OpenMenu(int client, int args)
 
 void ShowTopMenu(int client)
 {
-	if (g_ClientSection[client] == SECTION_PLACES && g_PlaceModeOn)
+	if (g_ClientSection[client] == SECTION_PLACES)
 	{
-		ServerCommand("sm_nav_toggle_place_mode");
+		ServerCommand("sm_nav_set_place_mode 0");
 		g_PlaceModeOn = false;
 	}
 
