@@ -354,6 +354,52 @@ void ShowBlockerToggleTraceMenu(int client)
 	menu.Display(client, MENU_TIME_FOREVER);
 }
 
+// Triggers are FSOLID_NOT_SOLID so a normal trace never hits them -- confirmed, not our own
+// guess. This clips the aim ray directly against each trigger_* entity instead, since a scene
+// trace can't discover them the normal way. Distance capped at ~2x player height (150 units).
+int FindTriggerUnderCrosshair(int client)
+{
+	float eyePos[3], eyeAng[3], dir[3], endPos[3];
+	GetClientEyePosition(client, eyePos);
+	GetClientEyeAngles(client, eyeAng);
+	GetAngleVectors(eyeAng, dir, NULL_VECTOR, NULL_VECTOR);
+
+	for (int i = 0; i < 3; i++)
+	{
+		endPos[i] = eyePos[i] + (dir[i] * 150.0);
+	}
+
+	int closest = -1;
+	float closestFraction = 1.0;
+
+	int maxEnt = GetMaxEntities();
+
+	for (int ent = 1; ent <= maxEnt; ent++)
+	{
+		if (!IsValidEntity(ent)) { continue; }
+
+		char classname[64];
+		GetEntityClassname(ent, classname, sizeof(classname));
+
+		if (StrContains(classname, "trigger_", false) != 0) { continue; }
+
+		TR_ClipRayToEntity(eyePos, endPos, MASK_ALL, RayType_EndPoint, ent);
+
+		if (TR_DidHit())
+		{
+			float fraction = TR_GetFraction();
+
+			if (fraction < closestFraction)
+			{
+				closestFraction = fraction;
+				closest = ent;
+			}
+		}
+	}
+
+	return closest;
+}
+
 public int MenuHandler_BlockerToggleTrace(Menu menu, MenuAction action, int client, int position)
 {
 	if (action == MenuAction_Select)
@@ -369,6 +415,11 @@ public int MenuHandler_BlockerToggleTrace(Menu menu, MenuAction action, int clie
 		if (TR_DidHit())
 		{
 			hitEntity = TR_GetEntityIndex();
+		}
+
+		if (hitEntity <= 0)
+		{
+			hitEntity = FindTriggerUnderCrosshair(client);
 		}
 
 		if (hitEntity <= 0)
