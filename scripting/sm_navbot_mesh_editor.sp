@@ -13,7 +13,7 @@
 #undef REQUIRE_PLUGIN
 #include <navbot>
 
-#define PLUGIN_VERSION "0.55.0"
+#define PLUGIN_VERSION "0.62.0"
 
 public Plugin myinfo =
 {
@@ -50,6 +50,7 @@ TopMenu g_hAdminMenu = null;
 #include "sm_navbot_mesh_editor/elevators.sp"
 #include "sm_navbot_mesh_editor/volumes.sp"
 #include "sm_navbot_mesh_editor/places.sp"
+#include "sm_navbot_mesh_editor/offmeshlinks.sp"
 #include "sm_navbot_mesh_editor/setup.sp"
 
 public void OnPluginStart()
@@ -100,6 +101,7 @@ public void OnNavBotNavMeshLoaded()
 			case SECTION_ELEVATOR: ShowElevatorMenu(client);
 			case SECTION_VOLUME: ShowBlockerMenu(client);
 			case SECTION_PLACES: ShowPlacesMenu(client);
+			case SECTION_OFFMESH: ShowOffMeshMenu(client);
 		}
 	}
 }
@@ -164,6 +166,7 @@ void ShowTopMenu(int client)
 	menu.AddItem("elevator", "Elevators");
 	menu.AddItem("volume", "Volumes");
 	menu.AddItem("places", "Places");
+	menu.AddItem("offmesh", "Off-Mesh Links");
 	menu.ExitButton = true;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -194,6 +197,10 @@ public int MenuHandler_Top(Menu menu, MenuAction action, int client, int positio
 		else if (StrEqual(info, "places"))
 		{
 			ShowPlacesMenu(client);
+		}
+		else if (StrEqual(info, "offmesh"))
+		{
+			ShowOffMeshMenu(client);
 		}
 	}
 	else if (action == MenuAction_End)

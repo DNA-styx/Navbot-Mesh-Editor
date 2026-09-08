@@ -10,6 +10,7 @@
 #define SECTION_ELEVATOR 2
 #define SECTION_VOLUME 3
 #define SECTION_PLACES 4
+#define SECTION_OFFMESH 5
 int g_ClientSection[MAXPLAYERS + 1];
 
 // Confirmed via sm_nav_scripting_list_conditions.
