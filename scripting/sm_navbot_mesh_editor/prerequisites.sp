@@ -448,6 +448,16 @@ void ShowEntityTaskMenu(int client, const char[] taskInfo, const char[] taskLabe
 	menu.Display(client, MENU_TIME_FOREVER);
 }
 
+// Not using NavBotModHelpers.IsEntityBreakable -- it reflects what bots break automatically
+// while pathing, which is narrower than what's valid for a deliberately-targeted Destroy task.
+bool IsDestroyableClassname(const char[] classname)
+{
+	if (StrContains(classname, "trigger_", false) == 0) { return false; }
+	if (StrEqual(classname, "player", false)) { return false; }
+
+	return true;
+}
+
 public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int position)
 {
 	if (action == MenuAction_Select)
@@ -489,7 +499,7 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 
 		if (StrEqual(g_PendingTaskInfo, "3"))
 		{
-			allowed = NavBotModHelpers.IsEntityBreakable(hitEntity);
+			allowed = IsDestroyableClassname(classname);
 		}
 		else
 		{
