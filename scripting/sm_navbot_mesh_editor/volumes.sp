@@ -110,7 +110,7 @@ void ShowBlockerEditMenu(int client)
 	menu.AddItem("resize", "Resize");
 	menu.AddItem("origin", "Move to here");
 	menu.AddItem("team", "Set Blocked Team");
-	menu.AddItem("toggle", "Toggle Condition");
+	menu.AddItem("toggle", "Toggle Conditions");
 	menu.AddItem("showtarget", "Show Target Entity (10s)");
 	menu.AddItem("delete", "Delete");
 	menu.ExitBackButton = true;
@@ -140,7 +140,7 @@ public int MenuHandler_BlockerEdit(Menu menu, MenuAction action, int client, int
 		}
 		else if (StrEqual(info, "toggle"))
 		{
-			ShowBlockerToggleTypeMenu(client);
+			ShowBlockerToggleConditionsMenu(client);
 		}
 		else if (StrEqual(info, "showtarget"))
 		{
@@ -296,6 +296,46 @@ public int MenuHandler_BlockerTeam(Menu menu, MenuAction action, int client, int
 	return 0;
 }
 
+void ShowBlockerToggleConditionsMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerToggleConditions);
+	menu.SetTitle("Toggle Conditions");
+	menu.AddItem("set", "Set Condition");
+	menu.AddItem("invert", "Invert Condition");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
+}
+
+public int MenuHandler_BlockerToggleConditions(Menu menu, MenuAction action, int client, int position)
+{
+	if (action == MenuAction_Select)
+	{
+		char info[8];
+		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "set"))
+		{
+			ShowBlockerToggleTypeMenu(client);
+		}
+		else if (StrEqual(info, "invert"))
+		{
+			ServerCommand("sm_nav_volume_set_toggle_condition -toggleinverted");
+			ShowBlockerToggleConditionsMenu(client);
+		}
+	}
+	else if (action == MenuAction_Cancel)
+	{
+		if (position == MenuCancel_ExitBack) { ShowBlockerEditMenu(client); }
+	}
+	else if (action == MenuAction_End)
+	{
+		delete menu;
+	}
+
+	return 0;
+}
+
 void ShowBlockerToggleTypeMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_BlockerToggleType);
@@ -324,7 +364,7 @@ public int MenuHandler_BlockerToggleType(Menu menu, MenuAction action, int clien
 		if (StrEqual(info, "clear"))
 		{
 			ServerCommand("sm_nav_volume_set_toggle_condition -clear");
-			ShowBlockerToggleTypeMenu(client);
+			ShowBlockerToggleConditionsMenu(client);
 			return 0;
 		}
 
@@ -334,7 +374,7 @@ public int MenuHandler_BlockerToggleType(Menu menu, MenuAction action, int clien
 	}
 	else if (action == MenuAction_Cancel)
 	{
-		if (position == MenuCancel_ExitBack) { ShowBlockerEditMenu(client); }
+		if (position == MenuCancel_ExitBack) { ShowBlockerToggleConditionsMenu(client); }
 	}
 	else if (action == MenuAction_End)
 	{
@@ -482,8 +522,9 @@ public int MenuHandler_BlockerToggleConfirm(Menu menu, MenuAction action, int cl
 			}
 			else
 			{
-				g_PendingBlockerToggleValue[0] = '\0';
-				ShowBlockerToggleInvertMenu(client);
+				ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType);
+				g_PendingBlockerToggleEntity = -1;
+				ShowBlockerToggleConditionsMenu(client);
 			}
 		}
 		else
@@ -529,7 +570,9 @@ public int MenuHandler_BlockerToggleTeamValue(Menu menu, MenuAction action, int 
 		menu.GetItem(position, info, sizeof(info));
 
 		strcopy(g_PendingBlockerToggleValue, sizeof(g_PendingBlockerToggleValue), info);
-		ShowBlockerToggleInvertMenu(client);
+		ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType, g_PendingBlockerToggleValue);
+		g_PendingBlockerToggleEntity = -1;
+		ShowBlockerToggleConditionsMenu(client);
 	}
 	else if (action == MenuAction_Cancel)
 	{
@@ -564,7 +607,9 @@ public int MenuHandler_BlockerToggleStateValue(Menu menu, MenuAction action, int
 		menu.GetItem(position, info, sizeof(info));
 
 		strcopy(g_PendingBlockerToggleValue, sizeof(g_PendingBlockerToggleValue), info);
-		ShowBlockerToggleInvertMenu(client);
+		ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType, g_PendingBlockerToggleValue);
+		g_PendingBlockerToggleEntity = -1;
+		ShowBlockerToggleConditionsMenu(client);
 	}
 	else if (action == MenuAction_Cancel)
 	{
@@ -577,43 +622,3 @@ public int MenuHandler_BlockerToggleStateValue(Menu menu, MenuAction action, int
 
 	return 0;
 }
-
-void ShowBlockerToggleInvertMenu(int client)
-{
-	Menu menu = new Menu(MenuHandler_BlockerToggleInvert);
-	menu.SetTitle("Invert this condition? (i.e. trigger when NOT true)");
-	menu.AddItem("no", "No, normal");
-	menu.AddItem("yes", "Yes, invert");
-	menu.ExitButton = false;
-	menu.Display(client, MENU_TIME_FOREVER);
-}
-
-public int MenuHandler_BlockerToggleInvert(Menu menu, MenuAction action, int client, int position)
-{
-	if (action == MenuAction_Select)
-	{
-		char info[8];
-		menu.GetItem(position, info, sizeof(info));
-
-		bool invert = StrEqual(info, "yes");
-
-		if (g_PendingBlockerToggleValue[0] != '\0')
-		{
-			ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %s%s", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType, g_PendingBlockerToggleValue, invert ? " -toggleinverted" : "");
-		}
-		else
-		{
-			ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d%s", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType, invert ? " -toggleinverted" : "");
-		}
-
-		g_PendingBlockerToggleEntity = -1;
-		ShowBlockerToggleTypeMenu(client);
-	}
-	else if (action == MenuAction_End)
-	{
-		delete menu;
-	}
-
-	return 0;
-}
-

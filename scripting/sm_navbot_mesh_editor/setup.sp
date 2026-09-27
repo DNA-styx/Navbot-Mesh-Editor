@@ -2,6 +2,8 @@
  * Server Setup menu: cheats and nav edit toggles.
  */
 
+bool g_NonSolidOn = false;
+
 void ShowSetupMenu(int client)
 {
 	if (g_hCvarSvCheats == null) { g_hCvarSvCheats = FindConVar("sv_cheats"); }
@@ -11,15 +13,16 @@ void ShowSetupMenu(int client)
 	Menu menu = new Menu(MenuHandler_Setup);
 	menu.SetTitle("Server Setup");
 
-	char cheatsLabel[32], navLabel[32];
+	char cheatsLabel[32], navLabel[32], nonSolidLabel[32];
 	Format(cheatsLabel, sizeof(cheatsLabel), "Cheats: %s", (g_hCvarSvCheats != null && g_hCvarSvCheats.BoolValue) ? "ON" : "OFF");
 	Format(navLabel, sizeof(navLabel), "Nav Edit: %s", (g_hCvarNavEdit != null && g_hCvarNavEdit.BoolValue) ? "ON" : "OFF");
+	Format(nonSolidLabel, sizeof(nonSolidLabel), "Non-Solid To Triggers: %s", g_NonSolidOn ? "ON" : "OFF");
 
 	menu.AddItem("cheats", cheatsLabel);
 	menu.AddItem("navedit", navLabel);
+	menu.AddItem("nonsolid", nonSolidLabel);
 	menu.AddItem("roundrestart", "Force Round Restart");
 	menu.AddItem("showtriggers", "Show Triggers Toggle");
-	menu.AddItem("reloadcfg", "Reload .cfg");
 	menu.AddItem("unload", "Unload Plugin");
 
 	menu.ExitBackButton = true;
@@ -44,6 +47,12 @@ public int MenuHandler_Setup(Menu menu, MenuAction action, int client, int posit
 			if (g_hCvarNavEdit != null) { g_hCvarNavEdit.SetBool(!g_hCvarNavEdit.BoolValue); }
 			ShowSetupMenu(client);
 		}
+		else if (StrEqual(info, "nonsolid"))
+		{
+			ServerCommand("sm_navbot_tool_toggle_non_solid");
+			g_NonSolidOn = !g_NonSolidOn;
+			ShowSetupMenu(client);
+		}
 		else if (StrEqual(info, "roundrestart"))
 		{
 			ServerCommand("sm_navbot_tool_force_round_restart");
@@ -53,10 +62,6 @@ public int MenuHandler_Setup(Menu menu, MenuAction action, int client, int posit
 		{
 			ServerCommand("showtriggers_toggle");
 			ShowSetupMenu(client);
-		}
-		else if (StrEqual(info, "reloadcfg"))
-		{
-			ShowReloadCfgConfirm(client);
 		}
 		else if (StrEqual(info, "unload"))
 		{
@@ -108,40 +113,3 @@ public int MenuHandler_UnloadConfirm(Menu menu, MenuAction action, int client, i
 
 	return 0;
 }
-
-void ShowReloadCfgConfirm(int client)
-{
-	Menu menu = new Menu(MenuHandler_ReloadCfgConfirm);
-	menu.SetTitle("Reload map to pick up .cfg changes? Any unsaved nav mesh changes will be lost.");
-	menu.AddItem("yes", "Yes, reload");
-	menu.AddItem("no", "No, go back");
-	menu.ExitButton = false;
-	menu.Display(client, MENU_TIME_FOREVER);
-}
-
-public int MenuHandler_ReloadCfgConfirm(Menu menu, MenuAction action, int client, int position)
-{
-	if (action == MenuAction_Select)
-	{
-		char info[8];
-		menu.GetItem(position, info, sizeof(info));
-
-		if (StrEqual(info, "yes"))
-		{
-			char map[64];
-			GetCurrentMap(map, sizeof(map));
-			ServerCommand("changelevel %s", map);
-		}
-		else
-		{
-			ShowSetupMenu(client);
-		}
-	}
-	else if (action == MenuAction_End)
-	{
-		delete menu;
-	}
-
-	return 0;
-}
-

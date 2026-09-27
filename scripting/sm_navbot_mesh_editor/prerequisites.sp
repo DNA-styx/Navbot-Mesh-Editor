@@ -17,6 +17,7 @@ enum struct PrereqCacheEntry
 }
 
 #define TOGGLE_CONDITION_ENTITY_TOGGLE_STATE 6
+#define TS_AT_TOP 0
 #define TS_AT_BOTTOM 1
 
 bool g_bMarked = false;
@@ -917,8 +918,8 @@ void ShowToggleStateValueMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_ToggleStateValue);
 	menu.SetTitle("Match toggle state on entity #%d?", g_PendingToggleEntity);
-	menu.AddItem("0", "Open / At Top (#0)");
-	menu.AddItem("1", "Closed / At Bottom (#1)");
+	menu.AddItem("0", "Open / Unpressed / At Top (#0)");
+	menu.AddItem("1", "Closed / Pressed / At Bottom (#1)");
 	menu.AddItem("2", "Opening / Going Up (#2)");
 	menu.AddItem("3", "Closing / Going Down (#3)");
 	menu.ExitBackButton = true;
@@ -1037,9 +1038,10 @@ void ShowWatchDoorConfirmMenu(int client, int entity)
 	if (name[0] == '\0') { strcopy(name, sizeof(name), "<no targetname>"); }
 
 	Menu menu = new Menu(MenuHandler_WatchDoorConfirm);
-	menu.SetTitle("%s (func_door_rotating) #%d -- disable this prereq once closed?", name, entity);
-	menu.AddItem("yes", "Yes");
-	menu.AddItem("no", "No");
+	menu.SetTitle("%s (func_door_rotating) #%d -- disable this prereq once...?", name, entity);
+	menu.AddItem("closed", "...Closed");
+	menu.AddItem("open", "...Open");
+	menu.AddItem("no", "No, cancel");
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -1051,12 +1053,16 @@ public int MenuHandler_WatchDoorConfirm(Menu menu, MenuAction action, int client
 		char info[8];
 		menu.GetItem(position, info, sizeof(info));
 
-		if (StrEqual(info, "yes") && g_PendingEntity > 0)
+		if (g_PendingEntity > 0)
 		{
-			ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %d", g_PendingEntity, TOGGLE_CONDITION_ENTITY_TOGGLE_STATE, TS_AT_BOTTOM);
-		}
-		else
-		{
+			if (StrEqual(info, "closed"))
+			{
+				ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %d", g_PendingEntity, TOGGLE_CONDITION_ENTITY_TOGGLE_STATE, TS_AT_BOTTOM);
+			}
+			else if (StrEqual(info, "open"))
+			{
+				ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d -setintdata %d", g_PendingEntity, TOGGLE_CONDITION_ENTITY_TOGGLE_STATE, TS_AT_TOP);
+			}
 		}
 
 		g_PendingEntity = -1;

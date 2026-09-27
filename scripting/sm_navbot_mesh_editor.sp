@@ -13,7 +13,7 @@
 #undef REQUIRE_PLUGIN
 #include <navbot>
 
-#define PLUGIN_VERSION "0.62.0"
+#define PLUGIN_VERSION "0.65.0"
 
 public Plugin myinfo =
 {
