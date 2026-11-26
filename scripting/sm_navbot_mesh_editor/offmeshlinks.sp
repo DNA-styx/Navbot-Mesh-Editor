@@ -97,6 +97,7 @@ public int MenuHandler_OffMeshCreate(Menu menu, MenuAction action, int client, i
 
 		if (StrEqual(info, "mark"))
 		{
+			ServerCommand("sm_nav_unmark");
 			ServerCommand("sm_nav_mark");
 			ShowOffMeshCreateMenu(client);
 		}
@@ -143,6 +144,7 @@ public int MenuHandler_OffMeshRemove(Menu menu, MenuAction action, int client, i
 
 		if (StrEqual(info, "mark"))
 		{
+			ServerCommand("sm_nav_unmark");
 			ServerCommand("sm_nav_mark");
 			ShowOffMeshRemoveMenu(client);
 		}
@@ -238,12 +240,14 @@ public int MenuHandler_OffMeshPurge(Menu menu, MenuAction action, int client, in
 
 		if (StrEqual(info, "select"))
 		{
+			ServerCommand("sm_nav_unmark");
 			ServerCommand("sm_nav_mark");
 			ShowOffMeshPurgeMenu(client);
 		}
 		else if (StrEqual(info, "purge"))
 		{
 			ServerCommand("sm_nav_offmesh_purge");
+			ServerCommand("sm_nav_unmark");
 			ShowOffMeshMenu(client);
 		}
 	}

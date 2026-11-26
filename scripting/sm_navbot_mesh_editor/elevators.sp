@@ -211,12 +211,14 @@ public int MenuHandler_ElevatorFloors(Menu menu, MenuAction action, int client, 
 
 		if (StrEqual(info, "add"))
 		{
+			ServerCommand("sm_nav_unmark");
 			ServerCommand("sm_nav_mark");
 			ServerCommand("sm_nav_elevator_add_floor");
 			ShowElevatorFloorsMenu(client);
 		}
 		else if (StrEqual(info, "delete"))
 		{
+			ServerCommand("sm_nav_unmark");
 			ServerCommand("sm_nav_mark");
 			ServerCommand("sm_nav_elevator_delete_marked_floor");
 			ShowElevatorFloorsMenu(client);
@@ -227,6 +229,7 @@ public int MenuHandler_ElevatorFloors(Menu menu, MenuAction action, int client, 
 		}
 		else if (StrEqual(info, "configure"))
 		{
+			ServerCommand("sm_nav_unmark");
 			ServerCommand("sm_nav_mark");
 			ShowElevatorFloorConfigMenu(client);
 		}
@@ -448,8 +451,8 @@ void ShowElevatorToggleStateMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_ElevatorToggleState);
 	menu.SetTitle("Set Floor Toggle State (func_door/func_movelinear only)");
-	menu.AddItem("0", "State 0");
-	menu.AddItem("1", "State 1");
+	menu.AddItem("0", "0 - End Position");
+	menu.AddItem("1", "1 - Start Position");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);

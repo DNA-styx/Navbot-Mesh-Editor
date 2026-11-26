@@ -59,6 +59,46 @@ public bool TraceFilter_EntityOnly(int entity, int contentsMask, any data)
 	return !IsIgnoredClassname(classname);
 }
 
+// Entities rejected with "Select Next", skipped on the next trace.
+#define TRACE_SKIP_MAX 8
+int g_TraceSkip[TRACE_SKIP_MAX];
+int g_TraceSkipCount = 0;
+
+bool IsTraceSkipped(int entity)
+{
+	for (int i = 0; i < g_TraceSkipCount; i++)
+	{
+		if (g_TraceSkip[i] == entity) { return true; }
+	}
+
+	return false;
+}
+
+public bool TraceFilter_Skip(int entity, int contentsMask, any data)
+{
+	if (!TraceFilter_EntityOnly(entity, contentsMask, data)) { return false; }
+
+	return !IsTraceSkipped(entity);
+}
+
+// Returns the entity under the crosshair, ignoring skipped entities. -1 if none.
+int TraceEntityUnderCrosshair(int client)
+{
+	float eyePos[3], eyeAng[3];
+	GetClientEyePosition(client, eyePos);
+	GetClientEyeAngles(client, eyeAng);
+
+	TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_Skip, client);
+
+	if (TR_DidHit())
+	{
+		int hit = TR_GetEntityIndex();
+		if (hit > 0) { return hit; }
+	}
+
+	return -1;
+}
+
 // Only ZPS confirmed so far.
 bool IsTeamMenuSupported()
 {

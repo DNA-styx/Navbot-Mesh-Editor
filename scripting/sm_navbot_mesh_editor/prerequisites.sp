@@ -473,18 +473,8 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 			return 0;
 		}
 
-		float eyePos[3], eyeAng[3];
-		GetClientEyePosition(client, eyePos);
-		GetClientEyeAngles(client, eyeAng);
-
-		TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_EntityOnly, client);
-
-		int hitEntity = -1;
-
-		if (TR_DidHit())
-		{
-			hitEntity = TR_GetEntityIndex();
-		}
+		g_TraceSkipCount = 0;
+		int hitEntity = TraceEntityUnderCrosshair(client);
 
 		if (hitEntity <= 0)
 		{
@@ -493,29 +483,12 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 			return 0;
 		}
 
-		char classname[64];
-		GetEntityClassname(hitEntity, classname, sizeof(classname));
-
-		bool allowed;
-
-		if (StrEqual(g_PendingTaskInfo, "3"))
+		if (!IsAllowedForPendingTask(client, hitEntity))
 		{
-			allowed = IsDestroyableClassname(classname);
-		}
-		else
-		{
-			allowed = (StrContains(classname, "trigger_", false) != 0);
-		}
-
-		if (!allowed)
-		{
-			ReplyToCommand(client, "\"%s\" is not a valid entity type for %s.", classname, g_PendingTaskLabel);
 			ShowEntityTaskMenu(client, g_PendingTaskInfo, g_PendingTaskLabel);
 			return 0;
 		}
 
-		g_PendingEntity = hitEntity;
-		strcopy(g_PendingEntityClassname, sizeof(g_PendingEntityClassname), classname);
 		ShowEntityConfirmMenu(client, hitEntity);
 	}
 	else if (action == MenuAction_Cancel)
@@ -528,6 +501,34 @@ public int MenuHandler_EntityTask(Menu menu, MenuAction action, int client, int 
 	}
 
 	return 0;
+}
+
+// Checks the entity against the pending task's rules. On success, stores it as the pending entity.
+bool IsAllowedForPendingTask(int client, int entity)
+{
+	char classname[64];
+	GetEntityClassname(entity, classname, sizeof(classname));
+
+	bool allowed;
+
+	if (StrEqual(g_PendingTaskInfo, "3"))
+	{
+		allowed = IsDestroyableClassname(classname);
+	}
+	else
+	{
+		allowed = (StrContains(classname, "trigger_", false) != 0);
+	}
+
+	if (!allowed)
+	{
+		ReplyToCommand(client, "\"%s\" is not a valid entity type for %s.", classname, g_PendingTaskLabel);
+		return false;
+	}
+
+	g_PendingEntity = entity;
+	strcopy(g_PendingEntityClassname, sizeof(g_PendingEntityClassname), classname);
+	return true;
 }
 
 void ShowEntityConfirmMenu(int client, int entity)
@@ -544,6 +545,7 @@ void ShowEntityConfirmMenu(int client, int entity)
 	menu.SetTitle("%s (%s) #%d -- set as goal entity?", name, classname, entity);
 	menu.AddItem("yes", "Yes");
 	menu.AddItem("no", "No");
+	menu.AddItem("next", "Select Next", g_TraceSkipCount < TRACE_SKIP_MAX ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -554,6 +556,42 @@ public int MenuHandler_EntityConfirm(Menu menu, MenuAction action, int client, i
 	{
 		char info[8];
 		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "next"))
+		{
+			int current = g_PendingEntity;
+			int savedCount = g_TraceSkipCount;
+			g_TraceSkip[g_TraceSkipCount++] = current;
+
+			// Step past entities that aren't valid for this task until a valid one or nothing.
+			int nextEntity = -1;
+
+			while (g_TraceSkipCount <= TRACE_SKIP_MAX)
+			{
+				nextEntity = TraceEntityUnderCrosshair(client);
+
+				if (nextEntity <= 0) { break; }
+				if (IsAllowedForPendingTask(client, nextEntity)) { break; }
+				if (g_TraceSkipCount == TRACE_SKIP_MAX) { nextEntity = -1; break; }
+
+				g_TraceSkip[g_TraceSkipCount++] = nextEntity;
+				nextEntity = -1;
+			}
+
+			if (nextEntity <= 0)
+			{
+				g_TraceSkipCount = savedCount;
+				g_PendingEntity = current;
+				ReplyToCommand(client, "No further valid entity behind this one.");
+				ShowEntityConfirmMenu(client, current);
+				return 0;
+			}
+
+			ShowEntityConfirmMenu(client, nextEntity);
+			return 0;
+		}
+
+		g_TraceSkipCount = 0;
 
 		if (StrEqual(info, "yes") && g_PendingEntity > 0)
 		{
@@ -604,10 +642,7 @@ public int MenuHandler_DestroyWeapon(Menu menu, MenuAction action, int client, i
 		char info[8];
 		menu.GetItem(position, info, sizeof(info));
 
-		if (StrEqual(info, "melee"))
-		{
-			ServerCommand("sm_nav_prereq_set_goal_data 1");
-		}
+		ServerCommand("sm_nav_prereq_set_goal_data %d", StrEqual(info, "melee") ? 1 : 0);
 
 		ShowEditMenu(client);
 	}
@@ -772,18 +807,8 @@ public int MenuHandler_ToggleTrace(Menu menu, MenuAction action, int client, int
 {
 	if (action == MenuAction_Select)
 	{
-		float eyePos[3], eyeAng[3];
-		GetClientEyePosition(client, eyePos);
-		GetClientEyeAngles(client, eyeAng);
-
-		TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_EntityOnly, client);
-
-		int hitEntity = -1;
-
-		if (TR_DidHit())
-		{
-			hitEntity = TR_GetEntityIndex();
-		}
+		g_TraceSkipCount = 0;
+		int hitEntity = TraceEntityUnderCrosshair(client);
 
 		if (hitEntity <= 0)
 		{
@@ -822,6 +847,7 @@ void ShowToggleTraceConfirmMenu(int client, int entity)
 	menu.SetTitle("%s (%s) #%d -- use for %s?", name, classname, entity, g_PendingToggleLabel);
 	menu.AddItem("yes", "Yes");
 	menu.AddItem("no", "No");
+	menu.AddItem("next", "Select Next", g_TraceSkipCount < TRACE_SKIP_MAX ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -832,6 +858,27 @@ public int MenuHandler_ToggleTraceConfirm(Menu menu, MenuAction action, int clie
 	{
 		char info[8];
 		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "next"))
+		{
+			int current = g_PendingToggleEntity;
+			g_TraceSkip[g_TraceSkipCount++] = current;
+
+			int nextEntity = TraceEntityUnderCrosshair(client);
+
+			if (nextEntity <= 0)
+			{
+				g_TraceSkipCount--;
+				ReplyToCommand(client, "No further entity behind this one.");
+				ShowToggleTraceConfirmMenu(client, current);
+				return 0;
+			}
+
+			ShowToggleTraceConfirmMenu(client, nextEntity);
+			return 0;
+		}
+
+		g_TraceSkipCount = 0;
 
 		if (StrEqual(info, "yes"))
 		{

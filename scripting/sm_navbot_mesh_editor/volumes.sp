@@ -27,7 +27,7 @@ void ShowBlockerMenu(int client)
 	menu.AddItem("voledit", editLabel);
 
 	menu.AddItem("create", "Create", (!volumeEditingEnabled || g_BlockerSelected) ? ITEMDRAW_DISABLED : ITEMDRAW_DEFAULT);
-	menu.AddItem("selectnearest", "Select Nearest", volumeEditingEnabled ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+	menu.AddItem("selectnearest", "Select Nearest", (volumeEditingEnabled && !g_BlockerSelected) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.AddItem("deselect", "Deselect", (volumeEditingEnabled && g_BlockerSelected) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.AddItem("conflicts", "Check For Conflicts", volumeEditingEnabled ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.AddItem("edit", "Edit", (volumeEditingEnabled && g_BlockerSelected) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
@@ -50,28 +50,18 @@ public int MenuHandler_Blocker(Menu menu, MenuAction action, int client, int pos
 		}
 		else if (StrEqual(info, "create"))
 		{
+			// Create does not select the volume; NavBot gives it 64x64x64 bounds by default.
 			ServerCommand("sm_nav_volume_create");
-			g_BlockerHalfX = 32.0;
-			g_BlockerHalfY = 32.0;
-			g_BlockerHeightZ = 64.0;
-			ApplyBlockerBounds();
 			ShowBlockerMenu(client);
 		}
 		else if (StrEqual(info, "selectnearest"))
 		{
+			// Select is a toggle on the aimed volume, so it is only offered while nothing is selected.
 			ServerCommand("sm_nav_volume_select");
-
-			if (!g_BlockerSelected)
-			{
-				g_BlockerHalfX = 32.0;
-				g_BlockerHalfY = 32.0;
-				g_BlockerHeightZ = 32.0;
-				ReplyToCommand(client, "Selected. Size assumed 32x32x32.");
-			}
-			else
-			{
-			}
-
+			g_BlockerHalfX = 64.0;
+			g_BlockerHalfY = 64.0;
+			g_BlockerHeightZ = 64.0;
+			ReplyToCommand(client, "Selected. Size assumed 64x64x64 (NavBot default).");
 			g_BlockerSelected = true;
 			ShowBlockerMenu(client);
 		}
@@ -422,6 +412,7 @@ int FindTriggerUnderCrosshair(int client)
 		GetEntityClassname(ent, classname, sizeof(classname));
 
 		if (StrContains(classname, "trigger_", false) != 0) { continue; }
+		if (IsTraceSkipped(ent)) { continue; }
 
 		TR_ClipRayToEntity(eyePos, endPos, MASK_ALL, RayType_EndPoint, ent);
 
@@ -440,27 +431,24 @@ int FindTriggerUnderCrosshair(int client)
 	return closest;
 }
 
+int TraceBlockerToggleEntity(int client)
+{
+	int hitEntity = TraceEntityUnderCrosshair(client);
+
+	if (hitEntity <= 0)
+	{
+		hitEntity = FindTriggerUnderCrosshair(client);
+	}
+
+	return hitEntity;
+}
+
 public int MenuHandler_BlockerToggleTrace(Menu menu, MenuAction action, int client, int position)
 {
 	if (action == MenuAction_Select)
 	{
-		float eyePos[3], eyeAng[3];
-		GetClientEyePosition(client, eyePos);
-		GetClientEyeAngles(client, eyeAng);
-
-		TR_TraceRayFilter(eyePos, eyeAng, MASK_ALL, RayType_Infinite, TraceFilter_EntityOnly, client);
-
-		int hitEntity = -1;
-
-		if (TR_DidHit())
-		{
-			hitEntity = TR_GetEntityIndex();
-		}
-
-		if (hitEntity <= 0)
-		{
-			hitEntity = FindTriggerUnderCrosshair(client);
-		}
+		g_TraceSkipCount = 0;
+		int hitEntity = TraceBlockerToggleEntity(client);
 
 		if (hitEntity <= 0)
 		{
@@ -499,6 +487,7 @@ void ShowBlockerToggleConfirmMenu(int client, int entity)
 	menu.SetTitle("%s (%s) #%d -- use for %s?", name, classname, entity, g_PendingBlockerToggleLabel);
 	menu.AddItem("yes", "Yes");
 	menu.AddItem("no", "No");
+	menu.AddItem("next", "Select Next", g_TraceSkipCount < TRACE_SKIP_MAX ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -509,6 +498,27 @@ public int MenuHandler_BlockerToggleConfirm(Menu menu, MenuAction action, int cl
 	{
 		char info[8];
 		menu.GetItem(position, info, sizeof(info));
+
+		if (StrEqual(info, "next"))
+		{
+			int current = g_PendingBlockerToggleEntity;
+			g_TraceSkip[g_TraceSkipCount++] = current;
+
+			int nextEntity = TraceBlockerToggleEntity(client);
+
+			if (nextEntity <= 0)
+			{
+				g_TraceSkipCount--;
+				ReplyToCommand(client, "No further entity behind this one.");
+				ShowBlockerToggleConfirmMenu(client, current);
+				return 0;
+			}
+
+			ShowBlockerToggleConfirmMenu(client, nextEntity);
+			return 0;
+		}
+
+		g_TraceSkipCount = 0;
 
 		if (StrEqual(info, "yes"))
 		{
@@ -590,8 +600,8 @@ void ShowBlockerToggleStateValueMenu(int client)
 {
 	Menu menu = new Menu(MenuHandler_BlockerToggleStateValue);
 	menu.SetTitle("Match toggle state on entity #%d?", g_PendingBlockerToggleEntity);
-	menu.AddItem("0", "Open / At Top (#0)");
-	menu.AddItem("1", "Closed / At Bottom (#1)");
+	menu.AddItem("0", "Open / Unpressed / At Top (#0)");
+	menu.AddItem("1", "Closed / Pressed / At Bottom (#1)");
 	menu.AddItem("2", "Opening / Going Up (#2)");
 	menu.AddItem("3", "Closing / Going Down (#3)");
 	menu.ExitBackButton = true;
