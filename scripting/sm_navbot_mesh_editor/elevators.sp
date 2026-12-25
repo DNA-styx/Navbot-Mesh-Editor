@@ -289,8 +289,8 @@ void ShowElevatorFloorConfigMenu(int client)
 	menu.AddItem("usebutton", "Set Use Button");
 	menu.AddItem("shootable", "Toggle Shootable/Useable Button");
 	menu.AddItem("waitpos", "Set Wait Position (here)");
-	menu.AddItem("floorpos", "Set Floor Position (here) -- func_tracktrain only");
-	menu.AddItem("togglestate", "Set Toggle State -- func_door/func_movelinear only");
+	menu.AddItem("floorpos", "Set Floor Position -- no toggle state (tracktrain/movelinear)");
+	menu.AddItem("togglestate", "Set Toggle State -- func_door only");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
@@ -323,7 +323,7 @@ public int MenuHandler_ElevatorFloorConfig(Menu menu, MenuAction action, int cli
 		}
 		else if (StrEqual(info, "floorpos"))
 		{
-			ServerCommand("sm_nav_elevator_set_floor_position");
+			ServerCommand("sm_nav_elevator_set_floor_position center");
 			ShowElevatorFloorConfigMenu(client);
 		}
 		else if (StrEqual(info, "togglestate"))

@@ -41,7 +41,7 @@ void ShowOffMeshMenu(int client)
 	menu.AddItem("remove", "Remove Link");
 	menu.AddItem("purge", "Purge Area");
 	menu.AddItem("warp", "Warp To Origin");
-	menu.AddItem("autoteleports", "Auto Create Teleports");
+	menu.AddItem("autoteleports", "Teleporters");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
 	menu.Display(client, MENU_TIME_FOREVER);
@@ -62,7 +62,7 @@ public int MenuHandler_OffMesh(Menu menu, MenuAction action, int client, int pos
 			ServerCommand("sm_nav_offmesh_warp_to_origin");
 			ShowOffMeshMenu(client);
 		}
-		else if (StrEqual(info, "autoteleports")) { ShowOffMeshAutoTeleportsConfirm(client); }
+		else if (StrEqual(info, "autoteleports")) { ShowUnmeshedTeleMenu(client, true); }
 	}
 	else if (action == MenuAction_Cancel)
 	{
@@ -262,36 +262,3 @@ public int MenuHandler_OffMeshPurge(Menu menu, MenuAction action, int client, in
 
 	return 0;
 }
-
-void ShowOffMeshAutoTeleportsConfirm(int client)
-{
-	Menu menu = new Menu(MenuHandler_OffMeshAutoTeleportsConfirm);
-	menu.SetTitle("Auto-create links on every trigger_teleport on this map?");
-	menu.AddItem("yes", "Yes, create them");
-	menu.AddItem("no", "No, go back");
-	menu.ExitButton = false;
-	menu.Display(client, MENU_TIME_FOREVER);
-}
-
-public int MenuHandler_OffMeshAutoTeleportsConfirm(Menu menu, MenuAction action, int client, int position)
-{
-	if (action == MenuAction_Select)
-	{
-		char info[8];
-		menu.GetItem(position, info, sizeof(info));
-
-		if (StrEqual(info, "yes"))
-		{
-			ServerCommand("sm_nav_auto_create_teleports");
-		}
-
-		ShowOffMeshMenu(client);
-	}
-	else if (action == MenuAction_End)
-	{
-		delete menu;
-	}
-
-	return 0;
-}
-

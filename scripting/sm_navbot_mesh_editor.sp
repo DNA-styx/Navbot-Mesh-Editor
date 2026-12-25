@@ -13,7 +13,7 @@
 #undef REQUIRE_PLUGIN
 #include <navbot>
 
-#define PLUGIN_VERSION "0.68.1"
+#define PLUGIN_VERSION "0.72.0"
 
 public Plugin myinfo =
 {
@@ -51,7 +51,10 @@ TopMenu g_hAdminMenu = null;
 #include "sm_navbot_mesh_editor/volumes.sp"
 #include "sm_navbot_mesh_editor/places.sp"
 #include "sm_navbot_mesh_editor/offmeshlinks.sp"
+#include "sm_navbot_mesh_editor/degenerate.sp"
 #include "sm_navbot_mesh_editor/setup.sp"
+#include "sm_navbot_mesh_editor/teleporters.sp"
+#include "sm_navbot_mesh_editor/stuckbots.sp"
 
 public void OnPluginStart()
 {
@@ -64,6 +67,7 @@ public void OnPluginStart()
 	g_hCvarVolumeEdit = FindConVar("sm_nav_volume_edit");
 
 	g_PrereqCache = new ArrayList(sizeof(PrereqCacheEntry));
+	Stuck_OnPluginStart();
 
 	if (LibraryExists("adminmenu"))
 	{
@@ -76,6 +80,36 @@ public void OnPluginStart()
 	}
 }
 
+public void OnMapStart()
+{
+	Stuck_OnMapStart();
+}
+
+public void OnMapEnd()
+{
+	Stuck_OnMapEnd();
+}
+
+public void OnPluginEnd()
+{
+	KillStuckSprites();
+}
+
+public void OnClientPutInServer(int client)
+{
+	if (IsFakeClient(client)) { return; }
+	if (!CheckCommandAccess(client, "sm_navbot_mesh_editor", ADMFLAG_ROOT)) { return; }
+
+	CreateTimer(3.0, Timer_AutoShowMenu, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_AutoShowMenu(Handle timer, int userid)
+{
+	int client = GetClientOfUserId(userid);
+	if (client != 0 && IsClientInGame(client)) { ShowTopMenu(client); }
+	return Plugin_Stop;
+}
+
 // Engine clears all selection state on load
 public void OnNavBotNavMeshLoaded()
 {
@@ -85,6 +119,7 @@ public void OnNavBotNavMeshLoaded()
 	g_ElevatorSelected = false;
 	g_PlaceModeOn = false;
 	g_PlacePaintingOn = false;
+	Degen_OnMeshLoaded();
 
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -102,6 +137,8 @@ public void OnNavBotNavMeshLoaded()
 			case SECTION_VOLUME: ShowBlockerMenu(client);
 			case SECTION_PLACES: ShowPlacesMenu(client);
 			case SECTION_OFFMESH: ShowOffMeshMenu(client);
+			case SECTION_DEGEN: ShowDegenMenu(client);
+			case SECTION_TELEPORT: ShowUnmeshedTeleMenu(client, g_TeleFromOffMesh[client]);
 		}
 	}
 }
@@ -161,6 +198,30 @@ void ShowTopMenu(int client)
 
 	Menu menu = new Menu(MenuHandler_Top);
 	menu.SetTitle("NavBot Mesh Editor v%s", PLUGIN_VERSION);
+
+	char label[64];
+
+	int teleCount = GetUnmeshedTeleCount();
+	if (teleCount > 0)
+	{
+		Format(label, sizeof(label), "Unmeshed Teleporters (%d)", teleCount);
+		menu.AddItem("teleports", label);
+	}
+
+	ScanDegenLogs();
+	if (g_DegenList.Length > 0)
+	{
+		Format(label, sizeof(label), "Degenerate Areas (%d)", g_DegenList.Length);
+		menu.AddItem("degen", label);
+	}
+
+	int stuckMaps = GetStuckMapCount();
+	if (stuckMaps > 0)
+	{
+		Format(label, sizeof(label), "Stuck Bot Events (%d maps)", stuckMaps);
+		menu.AddItem("stuck", label);
+	}
+
 	menu.AddItem("setup", "Server Setup");
 	menu.AddItem("prereq", "Prerequisites");
 	menu.AddItem("elevator", "Elevators");
@@ -201,6 +262,18 @@ public int MenuHandler_Top(Menu menu, MenuAction action, int client, int positio
 		else if (StrEqual(info, "offmesh"))
 		{
 			ShowOffMeshMenu(client);
+		}
+		else if (StrEqual(info, "degen"))
+		{
+			ShowDegenMenu(client);
+		}
+		else if (StrEqual(info, "teleports"))
+		{
+			ShowUnmeshedTeleMenu(client, false);
+		}
+		else if (StrEqual(info, "stuck"))
+		{
+			ShowStuckMapListMenu(client);
 		}
 	}
 	else if (action == MenuAction_End)

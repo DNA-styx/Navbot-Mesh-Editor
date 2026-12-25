@@ -337,6 +337,8 @@ void ShowBlockerToggleTypeMenu(int client)
 	menu.AddItem("8", "Entity Visible");
 	menu.AddItem("5", "Entity Team");
 	menu.AddItem("6", "Entity Toggle State");
+	menu.AddItem("11", "Prop Door State");
+	menu.AddItem("12", "Door Open");
 	menu.AddItem("clear", "Clear");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
@@ -530,6 +532,10 @@ public int MenuHandler_BlockerToggleConfirm(Menu menu, MenuAction action, int cl
 			{
 				ShowBlockerToggleStateValueMenu(client);
 			}
+			else if (g_PendingBlockerToggleType == TC_PROPDOOR_STATE)
+			{
+				ShowBlockerPropDoorStateValueMenu(client);
+			}
 			else
 			{
 				ServerCommand("sm_nav_volume_set_toggle_condition -setentity %d -settoggletypebyid %d", g_PendingBlockerToggleEntity, g_PendingBlockerToggleType);
@@ -594,6 +600,21 @@ public int MenuHandler_BlockerToggleTeamValue(Menu menu, MenuAction action, int 
 	}
 
 	return 0;
+}
+
+// m_eDoorState values from NAVMESH_SCRIPTING.md; reuses the toggle state handler.
+void ShowBlockerPropDoorStateValueMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_BlockerToggleStateValue);
+	menu.SetTitle("Match prop door state on entity #%d?", g_PendingBlockerToggleEntity);
+	menu.AddItem("0", "Closed (#0)");
+	menu.AddItem("1", "Opening (#1)");
+	menu.AddItem("2", "Open (#2)");
+	menu.AddItem("3", "Closing (#3)");
+	menu.AddItem("4", "Ajar (#4)");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
 }
 
 void ShowBlockerToggleStateValueMenu(int client)

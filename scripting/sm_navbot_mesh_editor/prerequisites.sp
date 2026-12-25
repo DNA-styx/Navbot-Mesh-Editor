@@ -154,6 +154,7 @@ public int MenuHandler_Prereq(Menu menu, MenuAction action, int client, int posi
 		else if (StrEqual(info, "mark"))
 		{
 			ServerCommand("sm_nav_prereq_mark");
+			ServerCommand("sm_nav_prereq_draw_areas");
 			g_bMarked = true;
 
 			float pos[3];
@@ -253,6 +254,7 @@ public int MenuHandler_Edit(Menu menu, MenuAction action, int client, int positi
 		else if (StrEqual(info, "origin"))
 		{
 			ServerCommand("sm_nav_prereq_set_origin");
+			ServerCommand("sm_nav_prereq_draw_areas");
 			GetClientAbsOrigin(client, g_CurrentOrigin);
 			SyncActiveCacheEntry();
 			ShowEditMenu(client);
@@ -705,6 +707,8 @@ void ShowToggleTypeMenu(int client)
 	menu.AddItem("8", "Entity Visible");
 	menu.AddItem("5", "Entity Team");
 	menu.AddItem("6", "Entity Toggle State");
+	menu.AddItem("11", "Prop Door State");
+	menu.AddItem("12", "Door Open");
 	menu.AddItem("clear", "Clear");
 	menu.ExitBackButton = true;
 	menu.ExitButton = false;
@@ -908,6 +912,10 @@ void FinishToggleCondition(int client)
 	{
 		ShowToggleStateValueMenu(client);
 	}
+	else if (g_PendingToggleType == TC_PROPDOOR_STATE)
+	{
+		ShowPropDoorStateValueMenu(client);
+	}
 	else
 	{
 		ServerCommand("sm_nav_prereq_set_toggle_condition -setentity %d -settoggletypebyid %d", g_PendingToggleEntity, g_PendingToggleType);
@@ -959,6 +967,21 @@ public int MenuHandler_ToggleTeamValue(Menu menu, MenuAction action, int client,
 	}
 
 	return 0;
+}
+
+// m_eDoorState values from NAVMESH_SCRIPTING.md; reuses the toggle state handler.
+void ShowPropDoorStateValueMenu(int client)
+{
+	Menu menu = new Menu(MenuHandler_ToggleStateValue);
+	menu.SetTitle("Match prop door state on entity #%d?", g_PendingToggleEntity);
+	menu.AddItem("0", "Closed (#0)");
+	menu.AddItem("1", "Opening (#1)");
+	menu.AddItem("2", "Open (#2)");
+	menu.AddItem("3", "Closing (#3)");
+	menu.AddItem("4", "Ajar (#4)");
+	menu.ExitBackButton = true;
+	menu.ExitButton = false;
+	menu.Display(client, MENU_TIME_FOREVER);
 }
 
 void ShowToggleStateValueMenu(int client)
@@ -1126,6 +1149,7 @@ public int MenuHandler_WatchDoorConfirm(Menu menu, MenuAction action, int client
 void ApplyBounds()
 {
 	ServerCommand("sm_nav_prereq_set_bounds %.1f %.1f 0 %.1f %.1f %.1f", -g_HalfX, -g_HalfY, g_HalfX, g_HalfY, g_HeightZ);
+	ServerCommand("sm_nav_prereq_draw_areas");
 	SyncActiveCacheEntry();
 }
 

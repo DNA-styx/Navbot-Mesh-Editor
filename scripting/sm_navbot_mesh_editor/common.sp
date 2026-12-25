@@ -11,6 +11,8 @@
 #define SECTION_VOLUME 3
 #define SECTION_PLACES 4
 #define SECTION_OFFMESH 5
+#define SECTION_DEGEN 6
+#define SECTION_TELEPORT 7
 int g_ClientSection[MAXPLAYERS + 1];
 
 // Confirmed via sm_nav_scripting_list_conditions.
@@ -21,6 +23,8 @@ int g_ClientSection[MAXPLAYERS + 1];
 #define TC_TEAM 5
 #define TC_TOGGLE_STATE 6
 #define TC_VISIBLE 8
+#define TC_PROPDOOR_STATE 11
+#define TC_DOOR_OPEN 12
 
 // Common clip/blocker classnames, not tied to one game.
 static const char g_CommonIgnoredClassnames[][] = { "func_clip", "func_playerclip" };
