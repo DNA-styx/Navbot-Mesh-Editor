@@ -369,7 +369,7 @@ public int MenuHandler_Team(Menu menu, MenuAction action, int client, int positi
 		ServerCommand("sm_nav_prereq_set_team %s", info);
 		g_CurrentTeam = StringToInt(info);
 		SyncActiveCacheEntry();
-		ShowTeamMenu(client);
+		ShowEditMenu(client);
 	}
 	else if (action == MenuAction_Cancel)
 	{

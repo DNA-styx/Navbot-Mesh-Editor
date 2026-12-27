@@ -2,11 +2,16 @@
  * Unmeshed Teleporters: trigger_teleport entities with no off-mesh link between their start and
  * destination nav areas. Uses the same rules as sm_nav_auto_create_teleports.
  * Teleporters with no destination entity are skipped (broken in the map, not unmeshed).
+ * Teleporters that cannot move players (no Clients or Everything spawnflag) are skipped.
  */
 
 #define TELE_AREA_RADIUS 200.0
 #define TELE_RECHECK_DELAY 1.0
 #define TELE_ARRIVE_HEIGHT 8.0
+
+// trigger_teleport spawnflags.
+#define TELE_SF_CLIENTS 1
+#define TELE_SF_EVERYTHING 64
 
 enum struct UnmeshedTele
 {
@@ -79,6 +84,9 @@ void CheckUnmeshedTeleporters()
 
 	while ((entity = FindEntityByClassname(entity, "trigger_teleport")) != -1)
 	{
+		int spawnflags = GetEntProp(entity, Prop_Data, "m_spawnflags");
+		if (!(spawnflags & (TELE_SF_CLIENTS | TELE_SF_EVERYTHING))) { continue; }
+
 		GetEntPropString(entity, Prop_Data, "m_target", target, sizeof(target));
 		if (target[0] == '\0') { continue; }
 
