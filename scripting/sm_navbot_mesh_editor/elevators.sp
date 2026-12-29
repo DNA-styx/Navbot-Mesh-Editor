@@ -420,20 +420,10 @@ public int MenuHandler_ElevatorButtonConfirm(Menu menu, MenuAction action, int c
 		char info[8];
 		menu.GetItem(position, info, sizeof(info));
 
+		// g_PendingButtonKind is "call" or "use", matching the command name.
 		if (StrEqual(info, "yes") && g_PendingElevatorEntity > 0)
 		{
-			if (StrEqual(g_PendingButtonKind, "call"))
-			{
-				ServerCommand("sm_nav_elevator_set_floor_call_button %d", g_PendingElevatorEntity);
-			}
-			else
-			{
-				ServerCommand("sm_nav_elevator_set_floor_use_button %d", g_PendingElevatorEntity);
-			}
-
-		}
-		else
-		{
+			ServerCommand("sm_nav_elevator_set_floor_%s_button %d", g_PendingButtonKind, g_PendingElevatorEntity);
 		}
 
 		g_PendingElevatorEntity = -1;
